@@ -4,7 +4,13 @@ Written for the owner's setup and **not yet run on TrueNAS**. The image was chec
 
 **What you will see:** the status page only. Sign-in, and with it the test search, does not work from another device yet ([ADR-015](decisions/ADR-015-sign-in-from-another-device.md)). The page has no sign-in: **anyone on your home network** who opens the address sees that Mediarr is running. Do not forward the port on your router.
 
-`IMAGE` below means the exact build that was tested, written as `ghcr.io/rackoy06/mediarr@sha256:...`. It names one build for good; `latest` changes.
+`IMAGE` below means this exact build, which GitHub pulled back and started successfully on 31 December 2026:
+
+```
+ghcr.io/rackoy06/mediarr@sha256:790e15b698d879ec9e07550c74256660ba3a28f25cd7a3d553adbe57b0585ab2
+```
+
+It names one build for good; the `latest` tag changes.
 
 ## Once
 
