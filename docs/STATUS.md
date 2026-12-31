@@ -26,6 +26,7 @@ For milestone history and hands-on test instructions, see [development progress]
 - **Indexer parser accepted** after review, with two follow-ups made (declaration detection, documented date subset). Torznab replies, synthetic data only; nothing calls it ([ADR-012](decisions/ADR-012-indexers-read-only.md)).
 - **Indexer transport accepted** for synthetic use ([ADR-013](decisions/ADR-013-indexer-transport.md)). Key-bearing and real requests stay blocked.
 - **Local test-server search accepted by GPT for Windows testing** ([ADR-014](decisions/ADR-014-development-search.md), [how to try](PROGRESS.md)): source and Claude's recorded evidence reviewed, tests not repeated. Development only, off by default. Linux passed before the final session-check fix and was not rerun; the container image was not rebuilt with the search.
+- **Private repository and image** (owner approval, 31 December 2026): commit and push tested changes to the private repository and publish private images, now and later. Making either public needs a new approval. Owner trials are Docker-first ([TrueNAS steps](TRUENAS.md)).
 - **Next step:** the owner trying it. No live provider or key-bearing use is authorised; real indexers need keys, the `ring` decision and a verified provider contract. Phase 1 stays open: durable jobs (needs a durability decision), screen reader check (needs a person).
 - **Database check backend accepted for Windows testing:** one transient, read-only check on request ([ADR-009](decisions/ADR-009-first-local-job.md)), signed-in API only. Durable jobs not started.
 - **Database check controls accepted for Windows testing** (GPT, on source and recorded evidence; cancel in a real browser, Linux and screen readers untested): start, cancel and result in the signed-in System section. Screenshots: `docs/screenshots/purple-check-*`.
@@ -80,14 +81,14 @@ Audits were rerun after adding the database library. GPT independently reproduce
 | Item | State |
 |---|---|
 | Development PC | Windows 11 Home, build 26300; project folder is under OneDrive |
-| Repository | Not a Git repository |
+| Repository | Private GitHub repository `Rackoy06/mediarr`, branch `main`; Git data is kept in `%LOCALAPPDATA%\MediarrGit`, outside OneDrive |
 | Rust | 1.101.0, isolated under `%LOCALAPPDATA%\MediarrBuild-8344d1ed89934430bad02b22f844c61c`, not on the system path |
 | Node | System 22.14.0 is too old; a checksum-verified 22.24.0 sits in the same isolated folder |
 | Docker and WSL | Not installed on Windows; Linux and Docker run in a QEMU machine under `%LOCALAPPDATA%\MediarrLinux` |
 
 ## Waiting for the owner
 
-1. Permission for a local Git repository and commits. Reviews read files directly until then.
+1. Whether to build sign-in from another device ([ADR-015](decisions/ADR-015-sign-in-from-another-device.md)), after review.
 2. Final licence. AGPL-3.0-only is proposed, and this blocks publication.
 3. A private vulnerability reporting channel. This also blocks publication.
 

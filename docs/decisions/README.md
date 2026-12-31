@@ -25,7 +25,6 @@ Each significant decision gets a file named `ADR-NNN-title.md` with its status, 
 | Topic | Decided by | Needed before |
 |---|---|---|
 | Licence (AGPL-3.0-only proposed) | Owner | Publication |
-| Local Git repository and commits | Owner | Diff-based review |
 | Keep the `ring` TLS provider, which rustls deprecates for lacking post-quantum key exchange | GPT | Any key-bearing or real request, and distribution |
 | Private vulnerability reporting channel | Owner | Publication |
 | Confirm the distroless glibc container base (tested on Debian, 31 December 2026) | GPT and Claude | Container acceptance |
