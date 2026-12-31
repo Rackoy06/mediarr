@@ -90,7 +90,7 @@ The operating system assigns a free port when Mediarr starts, and the log line s
 
 ### Docker
 
-Built and checked on Debian with Docker 26.1.5 in an emulated machine ([Linux testing](docs/LINUX_TESTING.md)); no image is published. Inside the container Mediarr listens on port 8967; the host side is your choice. These commands follow Docker's [port publishing](https://docs.docker.com/engine/network/port-publishing/) and [`docker port`](https://docs.docker.com/reference/cli/docker/container/port/) documentation.
+Built and checked on Debian with Docker 26.1.5 in an emulated machine ([Linux testing](docs/LINUX_TESTING.md)); a private image is built on GitHub, and nothing is published publicly. A disposable trial on a new named volume needs none of the steps below ([compose file](deploy/dockge-trial.yaml), [ADR-016](docs/decisions/ADR-016-first-start-on-a-new-volume.md)). Inside the container Mediarr listens on port 8967; the host side is your choice. These commands follow Docker's [port publishing](https://docs.docker.com/engine/network/port-publishing/) and [`docker port`](https://docs.docker.com/reference/cli/docker/container/port/) documentation.
 
 ```sh
 docker build -t mediarr:local .

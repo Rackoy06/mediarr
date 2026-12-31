@@ -274,3 +274,11 @@ Next: review, then your trial. Real indexers need key storage, a TLS decision an
 GPT's focused review found one gap, now fixed: a session that ended while the search text was still arriving could still start a search. It is now refused without contacting the test program; the new test fails without the fix. The final Windows program was rebuilt and passed the locked gates (238 Rust tests, 2 ignored; 119 web), release smoke and the three-browser check. The API description also passed `openapi-spec-validator` 0.9.0 (manual run). The launch steps above apply to this build.
 
 **Accepted by GPT for Windows testing** (test fixture only), on the source and the evidence above; the tests were not repeated independently. Linux passed before the final session-check fix and was not rerun, and the container image does not include the search. Live providers and keys remain unauthorised.
+
+## 2026-12-31 · Phase 1 · Paste-and-deploy trial · Ready for the owner's Dockge test
+
+The owner asked for Mediarr to start like an ordinary container. A compose argument now makes the database on the first start of a new named volume, with no folder or `init` step ([ADR-016](decisions/ADR-016-first-start-on-a-new-volume.md)). GPT reviewed it, asked for changes, and accepted the revision for a private, disposable status-page trial.
+
+Claude's checks: Windows locked gates, 241 Rust tests (2 ignored); image build, 69 volume checks and 31 container checks in a Debian machine; a first start killed at 104 points, each retried (55 started, 48 refused with no database, 1 known two-name case with [documented recovery](DATABASE.md#a-database-with-two-names)). Full native Linux tests had **one failure**: a 10-second parser timing test on the emulated CPU. Run alone it passed (7.5 s); the code it times did not change. GitHub pulled the private image back and ran the compose file through start, restart, recreate and a missing database.
+
+**To try it** ([full steps](TRUENAS.md)): sign in to the private registry once, download the image, paste the compose file into Dockge with your NAS address, deploy. Check the page, restart, then take the stack down and deploy again. **Keep the volume `mediarr-trial-config`:** removing it destroys the database, and a missing volume is made new without warning. Not yet run on TrueNAS or Dockge.
