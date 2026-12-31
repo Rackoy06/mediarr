@@ -22,7 +22,7 @@ case "$1 ${2-}" in
     grep -q ' build ' "$FAKE_LOG" || exit 1
     case "$*" in
     *Config.Labels*) sed -n 's/.* build --label mediarr.smoke=\([^ ]*\) .*/\1/p' "$FAKE_LOG" ;;
-    *Config.User*) echo nonroot ;;
+    *Config.User*) echo 0:0 ;;
     *) echo 0 ;;
     esac ;;
 "container inspect") [ "$FAKE" = name-taken ] ;;
@@ -63,7 +63,7 @@ run() { # mode
 logged() { grep -qE -- "$1" "$work/log"; }
 absent() { ! logged "$1"; }
 said() { grep -qF -- "$1" "$work/out"; }
-leftovers() { find /tmp -maxdepth 1 -name 'mediarr-smoke*' | wc -l; }
+leftovers() { find /var/tmp -maxdepth 1 -name 'mediarr-smoke*' | wc -l; }
 before=$(leftovers)
 changes=' (build|create|start|stop|kill|rm|image rm)( |$)|run -d'
 
@@ -105,7 +105,7 @@ FAKE_ADDRESS=127.0.0.1:$(cat "$work/port") HEALTH_SECONDS=5 run plain
 took=$((SECONDS - start))
 expect "a silent server is given up on" said "FAIL serves on the fixed port"
 expect "and in bounded time (${took}s)" [ "$took" -lt 60 ]
-expect "nothing is left in /tmp" [ "$(leftovers)" = "$before" ]
+expect "nothing is left in /var/tmp" [ "$(leftovers)" = "$before" ]
 
 [ "$failed" = 0 ] && echo "failure paths passed" || echo "failure paths FAILED"
 exit "$failed"

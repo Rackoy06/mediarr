@@ -47,6 +47,10 @@ zeroize = "=1.9.2"
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi = "=0.9.1"
 
+# Already used by tokio. Only the flags for opening a directory without following a link.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.192"
+
 [dev-dependencies]
 futures-core = "=0.3.34"
 # Throwaway certificates for the transport tests.

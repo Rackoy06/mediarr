@@ -89,6 +89,25 @@ Mediarr exits without changing the database, its log or its index. **Do not dele
 
 There is no automatic repair, restore or read-only server mode yet. The specification still requires read-only recovery in a later release.
 
+## Changing PUID or PGID
+
+In a container Mediarr never changes the owner of existing files. With a database present and
+another user asked for, it refuses and names the IDs that own it. To move to other IDs:
+
+1. Stop the container.
+2. Check that the configuration folder holds only Mediarr's files: `mediarr.db` and its
+   `-wal` and `-shm` files, `mediarr.lock`, `settings.json`, `password-blocklist.txt`,
+   `backups/` and `recovery/`.
+3. Copy the folder somewhere safe.
+4. Change the owner, without following links, for example to 568:
+
+```sh
+sudo chown -R -P 568:568 /path/to/configs/mediarr
+```
+
+For a named volume, `docker volume inspect -f '{{.Mountpoint}}' NAME` gives the folder. The
+earlier trial image used 65532.
+
 ## A database with two names
 
 `init` builds the database in a temporary folder, links it into place as `mediarr.db`, and

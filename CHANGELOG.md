@@ -17,7 +17,7 @@ Notable changes are recorded here. No version has been released, and the version
 - Server side of an opt-in sign-in for local development (`MEDIARR_DEV_SIGNIN=1`): sessions in memory and one protected route, the module catalog. Includes a sign-in form, a signed-in view with the module list, and sign-out.
 - A `modules` command listing the nine planned capabilities with stable IDs. None is available yet.
 - A `healthcheck` command and a multi-stage `Dockerfile`, checked on Debian by `scripts/container_smoke.sh`. No image is published publicly.
-- `--initialize-new-volume`, used by a compose file, makes the database on the first start of a new named volume. `init` and every start refuse when the image's `/config` has nothing mounted on it.
+- The container image sets itself up: it takes `PUID` and `PGID`, and makes the database when `/config` is an empty mounted folder. It no longer needs `init` or a folder prepared by hand, and it now starts as root to switch to that user. Existing files never change owner. Third-party licence files are included in the image.
 - Locked check, smoke and baseline scripts, and a dependency licence policy.
 - Optional `settings.json`, read and strictly validated at start, and `mediarr config check [FILE]`. No module can be enabled yet.
 - A bounded parser for Torznab capability and search replies, tested on synthetic data. Nothing uses it yet: there is no indexer connection, setting or page.

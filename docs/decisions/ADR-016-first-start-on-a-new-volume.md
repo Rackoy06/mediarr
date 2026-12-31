@@ -1,80 +1,61 @@
-# ADR-016: making the database on the first start of a container
+# ADR-016: the container's first start and user
 
-Status: accepted after independent review for a private, disposable status-page trial with Dockge
-(31 December 2026). Not accepted for real data or a public image.
+Status: accepted by the owner and, for this design, by GPT (31 December 2026); the finished
+change awaits review. It replaces the earlier marker-file rule, which worked only with a new
+named volume and was used for one private build.
 
 ## Why
 
-A first installation needed a folder, an ownership change and a separate `init` command.
-The owner asked for it to work like an ordinary container. ADR-002 and ADR-008 forbid the
-server from making a database just because it finds none, because a wrong or missing mount
-would then look like a fresh installation and hide the loss.
+The owner wants Mediarr to be set up like the other containers in their stack: one compose
+block with `PUID`, `PGID` and a `./configs/mediarr` folder, no commands to type, no registry
+token. ADR-002 and ADR-008 forbid making a database just because none is found, since a wrong
+or missing mount would look like a new installation. The owner has accepted that risk for an
+**empty** mounted folder in the container.
 
-## Decision
+## Making the database
 
-The compose file may pass the argument `--initialize-new-volume`. Nothing else makes a
-server start create a database: there is no environment variable, and the image's own
-command is unchanged.
+The image's default argument is `--initialize-new-volume`; any command given to the container
+replaces it. With it, and in the same way with `init` in the image, a database is made only when:
 
-The image holds `/config` (owner 65532, mode 0700) with a marker file,
-`.mediarr-new-volume` (mode 0600). Docker copies both into a named volume that is empty when
-it is mounted, and not into a bind mount. The image still declares no `VOLUME`.
+- the configuration directory is `/config`, a mount point that is not `tmpfs`, `ramfs` or
+  `overlay`;
+- it holds nothing, or only the empty lock file of an earlier try;
+- and, under the instance lock, that is still so.
 
-What the program can check is a **mounted directory holding the image's marker**. It cannot
-tell a named volume from a bind mount that was given a copy of the marker.
+With a database present the ordinary checks open it. Anything else is refused and left as it
+is. No database is made while running as root. A native installation is unaffected: nothing here
+applies without the image's `/etc/mediarr-container` file, which no container setting can
+override.
 
-With the argument, before the database is opened:
+## User
 
-1. The configuration directory must be `/config`, listed in `/proc/self/mountinfo` as a
-   mount point whose filesystem is not `tmpfs`, `ramfs` or `overlay`.
-2. Without the marker, an existing database is opened as usual, and a missing one is
-   refused.
-3. With the marker, the directory must belong to the user running Mediarr and be closed to
-   others, and hold the marker, unchanged, and at most an empty lock file besides.
-4. Under the instance lock, the same checks are repeated, including that the marker is
-   still there. It is removed and the directory synced, and only then is the database made
-   as `init` makes it.
+The image starts as root and, before any command that reads configuration or the database,
+runs itself again as `PUID`:`PGID` (65532 when unset; 0 is refused). The new process checks
+that all its user and group IDs are those, that it has no other groups and no capabilities,
+and stops otherwise. The image has no setuid or setgid file.
 
-A refusal by the first checks writes nothing, not even the lock file. A failure after the lock is
-taken can leave the lock file or unfinished files behind. A start that is interrupted after step 4 removes the marker
-leaves neither marker nor database, so every later start refuses. Nothing is retried or
-reset; for a disposable trial the remedy is to remove the volume.
+As root it changes one thing: a new, **empty** `/config` still owned by root gets that owner
+and mode 0700. It is opened once without following links, locked, and inspected and changed
+only through that handle. An empty folder of another user is refused and left alone, and so
+is one whose mode cannot be set. It never changes the owner of a file. An existing database
+under another user is refused with the IDs to use. Changing them is a deliberate offline step
+([how](../DATABASE.md#changing-puid-or-pgid)).
 
-## `init` and other directories
-
-Everywhere except the image's `/config`, `init` and startup are as before: a file named
-like the marker is the user's own and is neither read nor removed.
-
-In `/config`, when something has the marker's name:
-
-- `init` and every start refuse if nothing is mounted. This keeps `docker run IMAGE init`
-  from writing into the container now that the image has `/config`.
-- `init` uses up the marker, under the lock and before the database, so it cannot later
-  vouch for a database that was lost. A file that is not the image's marker is refused and
-  kept, and so is the marker when `init` refuses because a database or backup exists.
+Started with `user:`, the container changes no ownership, and a `PUID` or `PGID` that
+differs from it is refused. With capabilities dropped, a root start needs `CHOWN`, `SETUID`
+and `SETGID`.
 
 ## What it cannot detect
 
-- A volume that was removed, renamed or misspelled. Docker makes a new, filled one.
-- A volume emptied of every file. Docker fills it again.
-- An anonymous volume (`-v /config` with no name), which is new for each new container.
+A wrong, renamed or emptied folder is a new installation. Docker creates a missing host
+folder, so a mistyped path starts a fresh Mediarr without an error.
 
-Compose files must therefore give the volume an explicit `name`. `docker compose down`
-keeps it; `down -v` and `volume rm` destroy it and the next start begins again.
+## Limits
 
-## Not chosen
-
-- Making a database whenever the directory is empty: an empty or wrong bind mount would
-  pass.
-- An image default environment variable: every `docker run` would have the behaviour.
-- A shell script entry point: the image has no shell, and the checks belong beside the
-  lock they rely on.
-
-Ordinary bind mounts, including a TrueNAS dataset path, keep the explicit `init` step.
-
-## The crash gap in `init`
-
-The database is published by a hard link and the temporary name removed afterwards. A crash
-between the two leaves a file with two names, which every start refuses. This predates the
-new argument and stays fail-closed; [preservation and recovery](../DATABASE.md#a-database-with-two-names)
-are manual.
+- Of two containers started on one empty folder with different IDs, the first takes it and the
+  other is refused.
+- A start interrupted while making the database leaves files and no database, which is
+  refused. For a new installation, delete the folder's contents.
+- The database is published by a hard link and the temporary name removed afterwards. A crash
+  between the two leaves a file with two names, which every start refuses
+  ([recovery](../DATABASE.md#a-database-with-two-names)).

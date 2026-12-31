@@ -1,10 +1,11 @@
-# Builds the container image and stores it in this repository's private package.
+# Builds the container image and stores it in the mediarr-server package.
+# The older mediarr package stays private: its versions carry no licence notices.
 name: image
 
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml, Cargo.lock, "crates/**", "frontend/**", Dockerfile, .dockerignore, deploy/dockge-trial.yaml, .github/workflows/image.yml]
+    paths: [Cargo.toml, Cargo.lock, "crates/**", "frontend/**", Dockerfile, .dockerignore, "deploy/**", .github/workflows/image.yml]
   workflow_dispatch:
 
 permissions:
@@ -29,54 +30,67 @@ jobs:
         run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Build and push
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
           docker build \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$image:latest" --tag "$image:${GITHUB_SHA::12}" .
-          docker push "$image:latest"
+            --tag "$image:${GITHUB_SHA::12}" .
+          # Only the commit's tag. `latest` moves after the checks below pass.
           docker push "$image:${GITHUB_SHA::12}"
       - name: Pull the pushed image by digest and check it
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
           pinned=$(docker image inspect "$image:${GITHUB_SHA::12}" --format '{{index .RepoDigests 0}}')
-          docker image rm "$image:latest" "$image:${GITHUB_SHA::12}"
+          docker image rm "$image:${GITHUB_SHA::12}"
           docker pull "$pinned"
           # Without a mount nothing is made.
-          if docker run --rm "$pinned" --initialize-new-volume; then exit 1; fi
-          # The documented compose file, on this computer's loopback address.
-          sed -e "s|IMAGE\$|$pinned|" -e 's|NAS_ADDRESS|127.0.0.1|' deploy/dockge-trial.yaml > "$RUNNER_TEMP/compose.yaml"
-          compose() { docker compose -p trial -f "$RUNNER_TEMP/compose.yaml" "$@"; }
+          if docker run --rm "$pinned"; then exit 1; fi
+          # The licence files travel with the program.
+          id=$(docker create "$pinned")
+          files=$(docker export "$id" | tar -t)
+          docker rm "$id"
+          grep -qx 'usr/share/doc/mediarr/NOTICES.md' <<<"$files"
+          grep -q '^usr/share/doc/mediarr/crates/ring-' <<<"$files"
+          grep -qx 'usr/share/doc/mediarr/web/svelte.md' <<<"$files"
+          # The documented compose file, with this build.
+          mkdir "$RUNNER_TEMP/stack"
+          sed -e "s|ghcr.io/rackoy06/mediarr-server:latest|$pinned|" deploy/compose.yaml > "$RUNNER_TEMP/stack/compose.yaml"
+          compose() { docker compose -p stack -f "$RUNNER_TEMP/stack/compose.yaml" "$@"; }
           healthy() {
-            id=$(compose ps -q mediarr)
             for _ in $(seq 1 60); do
-              [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" = healthy ] && return 0
+              [ "$(docker inspect -f '{{.State.Health.Status}}' mediarr)" = healthy ] && return 0
               sleep 2
             done
             compose logs
             return 1
           }
-          database() { sudo stat -c %i "$(docker volume inspect -f '{{.Mountpoint}}' mediarr-trial-config)/mediarr.db"; }
+          said() { grep -q "$1" <<<"$(compose logs 2>&1)"; }
+          config="$RUNNER_TEMP/stack/configs/mediarr"
           compose up -d
           healthy
-          said() { grep -q "$1" <<<"$(compose logs 2>&1)"; }
-          said 'created an empty database'
+          said 'created a database'
+          test "$(sudo stat -c %u:%g "$config/mediarr.db")" = 568:568
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8967/)" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8967/api/v1/session)" = 404
-          first=$(database)
+          first=$(sudo stat -c %i "$config/mediarr.db")
           compose restart
           healthy
           compose down
           compose up -d
           healthy
-          test "$(database)" = "$first"
-          if said 'created an empty database'; then exit 1; fi
+          test "$(sudo stat -c %i "$config/mediarr.db")" = "$first"
+          if said 'created a database'; then exit 1; fi
           compose down
-          sudo rm "$(docker volume inspect -f '{{.Mountpoint}}' mediarr-trial-config)/mediarr.db"
+          sudo rm "$config/mediarr.db"
           compose up -d
           sleep 10
-          said 'not a new volume'
-          if database; then exit 1; fi
+          said 'holds files but no database'
+          if sudo test -e "$config/mediarr.db"; then exit 1; fi
           compose down
+          # `latest` becomes exactly the build that was just checked.
+          docker tag "$pinned" "$image:latest"
+          pushed=$(docker push "$image:latest")
+          echo "$pushed"
+          grep -q "digest: ${pinned#*@} " <<<"$pushed"
           echo "tested-image=$pinned"
           echo "Tested image: \`$pinned\`" >> "$GITHUB_STEP_SUMMARY"

@@ -90,29 +90,48 @@ The operating system assigns a free port when Mediarr starts, and the log line s
 
 ### Docker
 
-Built and checked on Debian with Docker 26.1.5 in an emulated machine ([Linux testing](docs/LINUX_TESTING.md)); a private image is built on GitHub, and nothing is published publicly. A disposable trial on a new named volume needs none of the steps below ([compose file](deploy/dockge-trial.yaml), [ADR-016](docs/decisions/ADR-016-first-start-on-a-new-volume.md)). Inside the container Mediarr listens on port 8967; the host side is your choice. These commands follow Docker's [port publishing](https://docs.docker.com/engine/network/port-publishing/) and [`docker port`](https://docs.docker.com/reference/cli/docker/container/port/) documentation.
+Paste this into Docker Compose or Dockge ([the same file](deploy/compose.yaml)). There is
+nothing else to run: in an empty config folder the first start makes the database.
 
-```sh
-docker build -t mediarr:local .
+```yaml
+services:
+  mediarr:
+    image: ghcr.io/rackoy06/mediarr-server:latest
+    container_name: mediarr
+    environment:
+      - PUID=568
+      - PGID=568
+      - TZ=Europe/London
+    volumes:
+      - ./configs/mediarr:/config
+    ports:
+      - 8967:8967
+    networks:
+      - arr
+    restart: unless-stopped
 
-# First time only: create the database. On Linux the folder must belong to user 65532:
-#   sudo chown 65532:65532 /path/to/config && sudo chmod 700 /path/to/config
-# A new named volume belongs to root and is refused.
-docker run --rm -v /path/to/config:/config mediarr:local init
-
-# Optional: create the administrator, with the server stopped. Sign-in does not work in a container.
-# The folder must be private (chmod 700).
-docker run --rm -it -v /path/to/config:/config mediarr:local admin create
-
-# Fixed host port (use 127.0.0.1:9000:8967 for a different one)
-docker run -d --name mediarr -v /path/to/config:/config -p 127.0.0.1:8967:8967 mediarr:local
-
-# Or let Docker choose a free host port, then look it up
-docker run -d --name mediarr -v /path/to/config:/config -p 127.0.0.1::8967 mediarr:local
-docker port mediarr 8967
+# Leave this out when the stack already has an `arr` network.
+networks:
+  arr:
 ```
 
-An automatically assigned port can change when the container restarts, so look it up again. Keep `127.0.0.1` in the mapping: a container has no sign-in, and Docker otherwise publishes on every interface. Docker warns that releases before 28.0.0 can still expose such ports to the local network segment. Leave `MEDIARR_BIND` unset so the built-in health check keeps working.
+**What you get today is a status page only**, at `http://your-server:8967`. It has no
+sign-in, so anyone who can reach the port sees that Mediarr is running. Do not forward the
+port on your router. Sign-in does not work from another device yet.
+
+- `PUID` and `PGID` are the user that owns the files; 65532 when unset, never 0. Existing
+  files are never given a new owner ([changing them](docs/DATABASE.md#changing-puid-or-pgid)).
+- `TZ` has no effect yet.
+- Keep the config folder. A wrong, renamed or emptied folder starts a new, empty Mediarr
+  without an error.
+- A folder with other files and no database is refused and left as it is.
+- To create the administrator account, stop the server first:
+  `docker compose run --rm mediarr admin create`.
+
+To build the image yourself: `docker build -t mediarr:local .`. The design is in
+[ADR-016](docs/decisions/ADR-016-first-start-on-a-new-volume.md); it was checked on Debian
+([Linux testing](docs/LINUX_TESTING.md)). The licences of what the image contains are inside
+it, under `/usr/share/doc/mediarr`. Mediarr's own licence is not yet decided.
 
 ## Documents
 

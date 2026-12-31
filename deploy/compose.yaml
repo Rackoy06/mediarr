@@ -1,0 +1,20 @@
+# Mediarr in Docker Compose or Dockge. The image workflow runs this file before naming a build.
+services:
+  mediarr:
+    image: ghcr.io/rackoy06/mediarr-server:latest
+    container_name: mediarr
+    environment:
+      - PUID=568
+      - PGID=568
+      - TZ=Europe/London
+    volumes:
+      - ./configs/mediarr:/config
+    ports:
+      - 8967:8967
+    networks:
+      - arr
+    restart: unless-stopped
+
+# Leave this out when the stack already has an `arr` network.
+networks:
+  arr:

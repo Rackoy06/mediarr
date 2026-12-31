@@ -18,11 +18,12 @@ unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH B
 
 PORT=${PORT:-8967}
 HEALTH_SECONDS=${HEALTH_SECONDS:-120}
-HARD=(--read-only --cap-drop ALL --security-opt no-new-privileges)
+# Started as a user, so that every capability can be dropped. The root start is checked apart.
+HARD=(--user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges)
 FAILED=0
 CID=
 BUILT=
-DATA=$(mktemp -d /tmp/mediarr-smoke.XXXXXX) || exit 1
+DATA=$(mktemp -d /var/tmp/mediarr-smoke.XXXXXX) || exit 1
 RUN=${DATA##*.}
 IMAGE=mediarr-smoke:$RUN
 NAME=mediarr-smoke-$RUN
@@ -48,8 +49,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-OTHER=$(mktemp -d /tmp/mediarr-smoke-root.XXXXXX) || exit 1
-CLIENT=$(mktemp -d /tmp/mediarr-smoke-client.XXXXXX) || exit 1
+OTHER=$(mktemp -d /var/tmp/mediarr-smoke-root.XXXXXX) || exit 1
+CLIENT=$(mktemp -d /var/tmp/mediarr-smoke-client.XXXXXX) || exit 1
 
 docker_ version >/dev/null 2>&1 || { echo "the local Docker daemon does not answer"; exit 1; }
 if docker_ image inspect "$IMAGE" >/dev/null 2>&1 || docker_ container inspect "$NAME" >/dev/null 2>&1; then
@@ -113,7 +114,7 @@ has_no_shell() {
 DOCKER_BUILDKIT=1 docker_ build --label "$LABEL" -t "$IMAGE" . || { echo "FAIL build"; exit 1; }
 BUILT=1
 echo "ok   build"
-check "runs as nonroot" is "$(docker_ image inspect "$IMAGE" --format '{{.Config.User}}')" nonroot
+check "starts as root, to switch user itself" is "$(docker_ image inspect "$IMAGE" --format '{{.Config.User}}')" 0:0
 check "declares no volume" is "$(docker_ image inspect "$IMAGE" --format '{{len .Config.Volumes}}')" 0
 check "has no shell" has_no_shell
 
@@ -122,7 +123,9 @@ chmod 700 "$DATA"
 chmod 755 "$OTHER"
 one_off_check "refuses without a mount" 1 "Nothing is mounted" "$IMAGE"
 one_off_check "refuses init without a mount" 1 "Nothing is mounted" "$IMAGE" init
-one_off_check "refuses before init" 1 "mediarr init" -v "$DATA":/config "$IMAGE"
+touch "$DATA/other-file"
+one_off_check "refuses a folder of other files" 1 "holds files but no database" -v "$DATA":/config "$IMAGE"
+rm -- "$DATA/other-file" "$DATA/mediarr.lock" 2>/dev/null
 one_off_check "init" 0 "Created the database" -v "$DATA":/config "$IMAGE" init
 made=$(database)
 one_off_check "refuses a second init" 1 "already exists" -v "$DATA":/config "$IMAGE" init
@@ -169,6 +172,17 @@ one_off_check "refuses group-writable settings" 2 "chmod go-w" -v "$DATA":/confi
 rm -- "$DATA/settings.json"
 one_off_check "refuses sign-in on a published address" 2 "MEDIARR_DEV_SIGNIN needs" \
     -e MEDIARR_DEV_SIGNIN=1 -v "$DATA":/config "$IMAGE"
+
+# As the README's compose file does it: started as root, with the default argument.
+rm -- "$DATA"/mediarr.db* "$DATA/mediarr.lock"
+# Back to how Docker makes a missing folder: empty and owned by root.
+chown 0:0 "$DATA"
+chmod 755 "$DATA"
+CID=$(docker_ run -d --name "$NAME" --label "$LABEL" -e PUID=568 -e PGID=568 -v "$DATA":/config -p "127.0.0.1:$PORT:8967" "$IMAGE")
+check "first start in an empty folder" healthy
+check "process is user 568" grep -q '^568 ' <(docker_ top "$CID" -o uid,pid)
+check "folder and database belong to 568" is "$(stat -c %u:%g "$DATA" "$DATA/mediarr.db" | tr '\n' ' ')" "568:568 568:568 "
+docker_ rm -f "$CID" >/dev/null
 
 [ "$FAILED" = 0 ] && echo "container smoke passed" || echo "container smoke FAILED"
 exit "$FAILED"

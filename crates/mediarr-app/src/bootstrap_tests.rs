@@ -1,4 +1,7 @@
-//! The mount table is read on every platform; the file rules only mean something on Linux.
+//! Parsing is tested everywhere; the file rules only mean something on Linux. Switching
+//! from root needs a real container and is tested there.
+
+use std::ffi::OsString;
 
 use super::*;
 
@@ -26,48 +29,60 @@ fn a_later_mount_covers_an_earlier_one() {
 }
 
 #[test]
-fn init_elsewhere_keeps_a_file_with_the_markers_name() {
-    for content in [b"the user's own".as_slice(), MARKER_CONTENT] {
-        let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join(MARKER);
-        fs::write(&file, content).unwrap();
-
-        assert!(check_mounted(directory.path()).is_ok());
-        init(directory.path()).unwrap();
-
-        assert_eq!(fs::read(&file).unwrap(), content);
-        assert!(storage::open(directory.path()).is_ok());
+fn ids_are_positive_numbers_other_than_root() {
+    let parse = |value: &str| parse_id("PUID", Some(OsString::from(value)));
+    assert_eq!(parse_id("PUID", None).unwrap(), None);
+    assert_eq!(parse("").unwrap(), None);
+    assert_eq!(parse("568").unwrap(), Some(568));
+    assert_eq!(parse("4294967294").unwrap(), Some(4_294_967_294));
+    for wrong in [
+        "0",
+        "00",
+        "-1",
+        "+5",
+        " 5",
+        "5 ",
+        "568:568",
+        "abc",
+        "4294967295",
+        "4294967296",
+    ] {
+        assert!(
+            matches!(parse(wrong), Err(BootstrapError::InvalidId("PUID"))),
+            "{wrong}"
+        );
     }
+}
+
+#[test]
+fn nothing_of_root_may_remain() {
+    let good = "Name:\tmediarr\nUid:\t568\t568\t568\t568\nGid:\t569\t569\t569\t569\n\
+                Groups:\t \nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\n\
+                CapEff:\t0000000000000000\nCapBnd:\t00000000a80425fb\nCapAmb:\t0000000000000000\n";
+    assert!(is_only(good, 568, 569));
+    assert!(is_only(
+        &good.replace("Groups:\t ", "Groups:\t569 "),
+        568,
+        569
+    ));
+    for (from, to) in [
+        ("Uid:\t568\t568\t568\t568", "Uid:\t568\t568\t0\t568"),
+        ("Gid:\t569\t569\t569\t569", "Gid:\t0\t569\t569\t569"),
+        ("Groups:\t ", "Groups:\t0 "),
+        ("Groups:\t ", "Groups:\t569 999 "),
+        ("CapPrm:\t0000000000000000", "CapPrm:\t0000000000000001"),
+        ("CapEff:\t0000000000000000\n", ""),
+    ] {
+        assert!(!is_only(&good.replace(from, to), 568, 569), "{to}");
+    }
+    assert!(!is_only("", 568, 569));
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::{
-        collections::BTreeMap,
-        os::unix::fs::{PermissionsExt, symlink},
-        path::PathBuf,
-    };
-
-    use tempfile::TempDir;
+    use std::{collections::BTreeMap, fs, os::unix::fs::symlink, path::Path};
 
     use super::super::*;
-
-    fn set_mode(path: &Path, mode: u32) {
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-    }
-
-    fn write(path: PathBuf, content: &[u8]) {
-        fs::write(&path, content).unwrap();
-        set_mode(&path, 0o600);
-    }
-
-    /// What Docker leaves in a new named volume.
-    fn new_volume() -> TempDir {
-        let directory = tempfile::tempdir().unwrap();
-        set_mode(directory.path(), 0o700);
-        write(directory.path().join(MARKER), MARKER_CONTENT);
-        directory
-    }
 
     fn contents(directory: &Path) -> BTreeMap<String, u64> {
         fs::read_dir(directory)
@@ -90,62 +105,39 @@ mod linux {
     }
 
     #[test]
-    fn a_new_volume_gets_one_database() {
-        let directory = new_volume();
+    fn an_empty_directory_gets_one_database() {
+        let directory = tempfile::tempdir().unwrap();
         let path = directory.path();
 
         assert_eq!(prepare_mounted(path).unwrap(), Outcome::Created);
-        assert!(!path.join(MARKER).exists());
         assert!(storage::open(path).is_ok());
-
-        // A restart or a new container on the same volume.
         assert_eq!(prepare_mounted(path).unwrap(), Outcome::InUse);
 
+        // The lock file and anything else left behind show that it has been used.
         fs::remove_file(path.join(storage::DATABASE_FILE)).unwrap();
-        assert!(matches!(refused(path), BootstrapError::Used));
+        fs::write(path.join("settings.json"), "{}").unwrap();
+        assert!(matches!(refused(path), BootstrapError::Unexpected));
     }
 
     #[test]
-    fn a_directory_without_the_marker_is_never_initialised() {
-        let directory = tempfile::tempdir().unwrap();
-        set_mode(directory.path(), 0o700);
-        assert!(matches!(refused(directory.path()), BootstrapError::Used));
-
-        // What an interrupted first start leaves behind.
-        write(directory.path().join(storage::LOCK_FILE), b"");
-        fs::create_dir(directory.path().join(".inspect-1")).unwrap();
-        assert!(matches!(refused(directory.path()), BootstrapError::Used));
-    }
-
-    #[test]
-    fn anything_beside_the_marker_is_refused() {
+    fn anything_in_the_directory_is_left_alone() {
         for name in [
-            storage::DATABASE_FILE,
-            "mediarr.db-wal",
+            "movie.mkv",
             "settings.json",
-            "notes.txt",
+            "mediarr.db-wal",
             ".inspect-1",
+            "lost+found",
         ] {
-            let directory = new_volume();
-            write(directory.path().join(name), b"x");
+            let directory = tempfile::tempdir().unwrap();
+            fs::write(directory.path().join(name), b"x").unwrap();
             assert!(
                 matches!(refused(directory.path()), BootstrapError::Unexpected),
                 "{name}"
             );
         }
 
-        for name in [storage::BACKUP_DIR, "lost+found"] {
-            let directory = new_volume();
-            fs::create_dir(directory.path().join(name)).unwrap();
-            assert!(
-                matches!(refused(directory.path()), BootstrapError::Unexpected),
-                "{name}"
-            );
-        }
-
-        // A lock file that is not the empty one Mediarr makes.
-        let directory = new_volume();
-        write(directory.path().join(storage::LOCK_FILE), b"x");
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join(storage::BACKUP_DIR)).unwrap();
         assert!(matches!(
             refused(directory.path()),
             BootstrapError::Unexpected
@@ -153,56 +145,30 @@ mod linux {
     }
 
     #[test]
-    fn an_unused_lock_file_does_not_stop_a_retry() {
-        let directory = new_volume();
-        write(directory.path().join(storage::LOCK_FILE), b"");
+    fn only_an_empty_lock_of_our_own_kind_allows_a_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = directory.path().join(storage::LOCK_FILE);
+        fs::write(&lock, b"x").unwrap();
+        assert!(matches!(
+            refused(directory.path()),
+            BootstrapError::Unexpected
+        ));
+
+        fs::remove_file(&lock).unwrap();
+        symlink("/dev/null", &lock).unwrap();
+        assert!(matches!(
+            refused(directory.path()),
+            BootstrapError::Unexpected
+        ));
+
+        fs::remove_file(&lock).unwrap();
+        fs::write(&lock, b"").unwrap();
         assert_eq!(prepare_mounted(directory.path()).unwrap(), Outcome::Created);
     }
 
     #[test]
-    fn a_changed_marker_is_refused() {
-        let directory = new_volume();
-        write(directory.path().join(MARKER), b"something else");
-        assert!(matches!(refused(directory.path()), BootstrapError::Marker));
-
-        let directory = new_volume();
-        set_mode(&directory.path().join(MARKER), 0o640);
-        assert!(matches!(refused(directory.path()), BootstrapError::Marker));
-    }
-
-    #[test]
-    fn a_linked_marker_is_refused() {
-        let elsewhere = tempfile::tempdir().unwrap();
-        let target = elsewhere.path().join("target");
-        write(target.clone(), MARKER_CONTENT);
-
-        let directory = new_volume();
-        let marker = directory.path().join(MARKER);
-        fs::remove_file(&marker).unwrap();
-        symlink(&target, &marker).unwrap();
-        assert!(matches!(refused(directory.path()), BootstrapError::Marker));
-
-        fs::remove_file(&marker).unwrap();
-        fs::hard_link(&target, &marker).unwrap();
-        assert!(matches!(refused(directory.path()), BootstrapError::Marker));
-        assert_eq!(fs::read(&target).unwrap(), MARKER_CONTENT);
-    }
-
-    #[test]
-    fn a_directory_others_can_reach_is_refused() {
-        for mode in [0o755, 0o770, 0o701] {
-            let directory = new_volume();
-            set_mode(directory.path(), mode);
-            assert!(
-                matches!(refused(directory.path()), BootstrapError::NotPrivate),
-                "{mode:o}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_running_instance_keeps_the_marker() {
-        let directory = new_volume();
+    fn a_running_instance_is_not_disturbed() {
+        let directory = tempfile::tempdir().unwrap();
         let held = storage::lock(directory.path()).unwrap();
         assert!(matches!(
             refused(directory.path()),
@@ -213,56 +179,27 @@ mod linux {
     }
 
     #[test]
-    fn init_in_a_marked_directory_uses_up_the_marker() {
-        let directory = new_volume();
-        init_marked(directory.path()).unwrap();
-        assert!(!directory.path().join(MARKER).exists());
-
-        fs::remove_file(directory.path().join(storage::DATABASE_FILE)).unwrap();
-        assert!(matches!(refused(directory.path()), BootstrapError::Used));
-    }
-
-    #[test]
-    fn init_keeps_a_marker_it_does_not_accept() {
-        let directory = new_volume();
-        write(directory.path().join(MARKER), b"something else");
+    fn explicit_init_in_the_image_refuses_other_files() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("movie.mkv"), b"x").unwrap();
         let before = contents(directory.path());
         assert!(matches!(
-            init_marked(directory.path()),
-            Err(BootstrapError::Marker)
+            init_empty(directory.path()),
+            Err(BootstrapError::Unexpected)
         ));
         assert_eq!(contents(directory.path()), before);
-    }
 
-    #[test]
-    fn init_keeps_the_marker_when_it_refuses_to_replace_a_database() {
-        let directory = new_volume();
-        write(directory.path().join(storage::DATABASE_FILE), b"x");
+        fs::remove_file(directory.path().join("movie.mkv")).unwrap();
+        init_empty(directory.path()).unwrap();
         assert!(matches!(
-            init_marked(directory.path()),
+            init_empty(directory.path()),
             Err(BootstrapError::Storage(StorageError::AlreadyExists(_)))
         ));
-        assert!(directory.path().join(MARKER).exists());
-    }
-
-    #[test]
-    fn a_fresh_layout_needs_the_marker_to_be_there() {
-        let directory = new_volume();
-        fs::remove_file(directory.path().join(MARKER)).unwrap();
-        for lock in [false, true] {
-            if lock {
-                write(directory.path().join(storage::LOCK_FILE), b"");
-            }
-            assert!(matches!(
-                check_new(directory.path()),
-                Err(BootstrapError::Used)
-            ));
-        }
     }
 
     #[test]
     fn only_the_image_directory_is_accepted() {
-        let directory = new_volume();
+        let directory = tempfile::tempdir().unwrap();
         assert!(matches!(
             prepare(directory.path()),
             Err(BootstrapError::OtherDirectory)
