@@ -36,6 +36,9 @@ has no sign-in: anyone on your network who opens the address sees it. Do not for
 on your router.
 
 - `TZ` has no effect yet.
+- If the log says the folder holds files but no database, do not delete `mediarr.lock` to get
+  past it before checking whether a database was lost. For a new installation, use a new,
+  empty folder.
 - The database is in `./configs/mediarr`, beside your other apps' folders. If that folder is
   emptied, renamed or mistyped, Mediarr starts new and empty without an error.
 - To update, pull the image and redeploy, as for your other containers.

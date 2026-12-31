@@ -19,11 +19,11 @@ replaces it. With it, and in the same way with `init` in the image, a database i
 
 - the configuration directory is `/config`, a mount point that is not `tmpfs`, `ramfs` or
   `overlay`;
-- it holds nothing, or only the empty lock file of an earlier try;
-- and, under the instance lock, that is still so.
+- it holds nothing at all;
+- and this start is the one that creates the lock file, and finds nothing else while holding it.
 
-Making or opening a database writes a mark into the lock file, so that a database lost later
-is refused and not made again. With a database present the ordinary checks open it. Anything else is refused and left as it
+A lock file left behind is never a first start, so a database lost later is refused and not
+made again. With a database present the ordinary checks open it. Anything else is refused and left as it
 is. No database is made while running as root. A native installation is unaffected: nothing here
 applies without the image's `/etc/mediarr-container` file, which no container setting can
 override.
@@ -55,8 +55,9 @@ folder, so a mistyped path starts a fresh Mediarr without an error.
 
 - Of two containers started on one empty folder with different IDs, the first takes it and the
   other is refused.
-- A start interrupted while making the database leaves files and no database, which is
-  refused. For a new installation, delete the folder's contents.
+- A first start that is interrupted after creating the lock file is refused from then on. Look
+  for a database that should be there before doing anything; for a new installation, use a new,
+  empty folder. Do not delete `mediarr.lock` to get past the refusal without that check.
 - The database is published by a hard link and the temporary name removed afterwards. A crash
   between the two leaves a file with two names, which every start refuses
   ([recovery](../DATABASE.md#a-database-with-two-names)).

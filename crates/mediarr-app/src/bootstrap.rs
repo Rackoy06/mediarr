@@ -98,7 +98,8 @@ impl fmt::Display for BootstrapError {
             ),
             Self::Unexpected => write!(
                 f,
-                "{MOUNT} holds files but no database, so none was made. Check that the right folder is mounted: a database may be missing. For a new installation, mount an empty folder. {KEPT}"
+                "{MOUNT} holds files but no database, so none was made. Check that the right folder is mounted: a database may be missing, also if only {lock} is left. For a new installation, mount a new, empty folder. {KEPT}",
+                lock = storage::LOCK_FILE
             ),
             Self::Root => write!(f, "No database is made while running as root. {KEPT}"),
             Self::OtherOwner(uid, gid) => write!(
@@ -259,26 +260,24 @@ fn prepare_mounted(directory: &Path) -> Result<Outcome, BootstrapError> {
     if present(&database)? {
         return Ok(Outcome::InUse);
     }
-    // Checked before the lock file is made, so that this refusal writes nothing, and again
-    // once no other Mediarr can be working here.
-    check_empty(directory)?;
-    let lock = storage::lock(directory).map_err(BootstrapError::Storage)?;
-    check_empty(directory)?;
+    // Checked before anything is made, so that this refusal writes nothing. A lock file
+    // already there means the directory has been used, or a first start was interrupted:
+    // a lost database must not look like a new installation.
+    check_holds_only(directory, None)?;
+    // Only the start that makes the lock file goes on, and it looks again while holding it.
+    let lock = storage::create_lock(directory).map_err(BootstrapError::Storage)?;
+    check_holds_only(directory, Some(storage::LOCK_FILE))?;
     storage::init_locked(directory, &lock).map_err(BootstrapError::Storage)?;
     Ok(Outcome::Created)
 }
 
-/// Requires a directory holding nothing, or only the empty lock file of an earlier try.
-fn check_empty(directory: &Path) -> Result<(), BootstrapError> {
+/// Requires a directory holding nothing but, perhaps, the file named.
+fn check_holds_only(directory: &Path, allowed: Option<&str>) -> Result<(), BootstrapError> {
     let failed =
         |error: io::Error| BootstrapError::Io("examine the configuration directory", error.kind());
     for entry in fs::read_dir(directory).map_err(failed)? {
-        let entry = entry.map_err(failed)?;
-        let found = fs::symlink_metadata(entry.path()).map_err(failed)?;
-        if entry.file_name() != storage::LOCK_FILE
-            || !storage::is_unlinked_file(&found)
-            || found.len() != 0
-        {
+        let name = entry.map_err(failed)?.file_name();
+        if allowed.is_none_or(|allowed| name != allowed) {
             return Err(BootstrapError::Unexpected);
         }
     }
@@ -431,16 +430,8 @@ mod identity {
         handle.lock().map_err(failed)?;
         // The open directory itself, whatever its path names by now.
         let pinned = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
-        for entry in fs::read_dir(&pinned).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            let found = fs::symlink_metadata(entry.path()).map_err(failed)?;
-            let earlier_lock = entry.file_name() == storage::LOCK_FILE
-                && storage::is_unlinked_file(&found)
-                && found.len() == 0
-                && found.uid() == uid;
-            if !earlier_lock {
-                return Ok(());
-            }
+        if fs::read_dir(&pinned).map_err(failed)?.next().is_some() {
+            return Ok(());
         }
         let found = handle.metadata().map_err(failed)?;
         if found.uid() != 0 && found.uid() != uid {

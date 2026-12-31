@@ -124,7 +124,9 @@ port on your router. Sign-in does not work from another device yet.
 - `TZ` has no effect yet.
 - Keep the config folder. A wrong, renamed or emptied folder starts a new, empty Mediarr
   without an error.
-- A folder with other files and no database is refused and left as it is.
+- A folder with other files and no database is refused and left as it is. That includes a
+  folder holding only `mediarr.lock`: a database may have been lost, or a first start
+  interrupted. Check which before emptying it, or use a new folder.
 - To create the administrator account, stop the server first:
   `docker compose run --rm mediarr admin create`.
 

@@ -113,15 +113,13 @@ mod linux {
         assert!(storage::open(path).is_ok());
         assert_eq!(prepare_mounted(path).unwrap(), Outcome::InUse);
 
-        // A lost database is not a new installation, even with nothing but the lock left.
+        // A lost database is not a new installation. A clean stop leaves only the lock.
         fs::remove_file(path.join(storage::DATABASE_FILE)).unwrap();
         for name in contents(path)
             .keys()
             .filter(|name| *name != storage::LOCK_FILE)
         {
-            fs::remove_dir_all(path.join(name))
-                .or_else(|_| fs::remove_file(path.join(name)))
-                .unwrap();
+            fs::remove_file(path.join(name)).unwrap();
         }
         assert_eq!(contents(path).len(), 1);
         assert!(matches!(refused(path), BootstrapError::Unexpected));
@@ -153,13 +151,18 @@ mod linux {
     }
 
     #[test]
-    fn only_an_empty_lock_of_our_own_kind_allows_a_retry() {
+    fn a_lock_file_already_there_is_never_a_first_start() {
+        // As an earlier build or an interrupted start leaves it, and as a link.
         let directory = tempfile::tempdir().unwrap();
         let lock = directory.path().join(storage::LOCK_FILE);
-        fs::write(&lock, b"x").unwrap();
+        fs::write(&lock, b"").unwrap();
         assert!(matches!(
             refused(directory.path()),
             BootstrapError::Unexpected
+        ));
+        assert!(matches!(
+            init_empty(directory.path()),
+            Err(BootstrapError::Unexpected)
         ));
 
         fs::remove_file(&lock).unwrap();
@@ -168,22 +171,51 @@ mod linux {
             refused(directory.path()),
             BootstrapError::Unexpected
         ));
-
-        fs::remove_file(&lock).unwrap();
-        fs::write(&lock, b"").unwrap();
-        assert_eq!(prepare_mounted(directory.path()).unwrap(), Outcome::Created);
     }
 
     #[test]
-    fn a_running_instance_is_not_disturbed() {
+    fn only_the_start_that_makes_the_lock_goes_on() {
         let directory = tempfile::tempdir().unwrap();
-        let held = storage::lock(directory.path()).unwrap();
+        let held = storage::create_lock(directory.path()).unwrap();
+        assert!(matches!(
+            storage::create_lock(directory.path()),
+            Err(StorageError::InUse)
+        ));
         assert!(matches!(
             refused(directory.path()),
-            BootstrapError::Storage(StorageError::InUse)
+            BootstrapError::Unexpected
         ));
         drop(held);
-        assert_eq!(prepare_mounted(directory.path()).unwrap(), Outcome::Created);
+        // Released, but still there.
+        assert!(matches!(
+            refused(directory.path()),
+            BootstrapError::Unexpected
+        ));
+    }
+
+    #[test]
+    fn starts_at_the_same_moment_make_one_database() {
+        for _ in 0..20 {
+            let directory = tempfile::tempdir().unwrap();
+            let gate = std::sync::Barrier::new(4);
+            let created = std::thread::scope(|scope| {
+                let starts: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            gate.wait();
+                            prepare_mounted(directory.path())
+                        })
+                    })
+                    .collect();
+                starts
+                    .into_iter()
+                    .filter_map(|start| start.join().unwrap().ok())
+                    .filter(|outcome| *outcome == Outcome::Created)
+                    .count()
+            });
+            assert_eq!(created, 1);
+            assert!(storage::open(directory.path()).is_ok());
+        }
     }
 
     #[test]
@@ -212,20 +244,5 @@ mod linux {
             prepare(directory.path()),
             Err(BootstrapError::OtherDirectory)
         ));
-    }
-}
-
-#[test]
-fn a_directory_that_has_held_a_database_is_marked() {
-    for reopen in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        let lock = directory.path().join(storage::LOCK_FILE);
-        storage::init(directory.path()).unwrap();
-        if reopen {
-            // As a database made before the mark existed.
-            std::fs::write(&lock, b"").unwrap();
-            drop(storage::open(directory.path()).unwrap());
-        }
-        assert!(std::fs::metadata(&lock).unwrap().len() > 0);
     }
 }

@@ -261,7 +261,11 @@ pub(crate) fn refuse_existing(directory: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn create(directory: &Path, migrations: &[Migration], held: &fs::File) -> Result<(), StorageError> {
+fn create(
+    directory: &Path,
+    migrations: &[Migration],
+    _held: &fs::File,
+) -> Result<(), StorageError> {
     refuse_existing(directory)?;
 
     // Built privately and hard-linked into place, so a crash cannot leave half a database.
@@ -287,23 +291,7 @@ fn create(directory: &Path, migrations: &[Migration], held: &fs::File) -> Result
             file_error("publish the database")(error)
         }
     })?;
-    sync_directory(directory)?;
-    mark_used(held)
-}
-
-/// Writes into the lock file that this directory has held a database. An empty lock file
-/// is all that an interrupted first start may leave behind and be tried again (ADR-016);
-/// once a database has existed, losing it must not look like that.
-fn mark_used(lock: &fs::File) -> Result<(), StorageError> {
-    let mark = || -> io::Result<()> {
-        let mut lock: &fs::File = lock;
-        if lock.metadata()?.len() == 0 {
-            lock.write_all(b"used\n")?;
-            lock.sync_all()?;
-        }
-        Ok(())
-    };
-    mark().map_err(file_error("write the lock file"))
+    sync_directory(directory)
 }
 
 /// Gives a finished file its real name, failing if that name is taken. `rename` would
@@ -391,8 +379,6 @@ fn open_checked(
             row.get(0)
         })
         .map_err(database("read the schema version"))?;
-    // Also for a database made before the mark existed.
-    mark_used(&lock)?;
 
     Ok(Store {
         schema_version,
@@ -402,6 +388,29 @@ fn open_checked(
         database: original,
         upgrade_backup,
     })
+}
+
+/// Makes the lock file, which must not exist yet, and takes the lock. Only a first start
+/// uses this: whoever makes the file is the one that may make the database (ADR-016).
+pub(crate) fn create_lock(directory: &Path) -> Result<fs::File, StorageError> {
+    let file = fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(directory.join(LOCK_FILE))
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => StorageError::InUse,
+            _ => file_error("create the lock file")(error),
+        })?;
+    take(file)
+}
+
+fn take(file: fs::File) -> Result<fs::File, StorageError> {
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(StorageError::InUse),
+        Err(fs::TryLockError::Error(error)) => Err(file_error("lock the directory")(error)),
+    }
 }
 
 /// Takes the exclusive lock. The operating system releases it if the process dies.
@@ -419,11 +428,7 @@ pub(crate) fn lock(directory: &Path) -> Result<fs::File, StorageError> {
         .truncate(false)
         .open(path)
         .map_err(file_error("open the lock file"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => Err(StorageError::InUse),
-        Err(fs::TryLockError::Error(error)) => Err(file_error("lock the directory")(error)),
-    }
+    take(file)
 }
 
 /// Describes a path without following links.
