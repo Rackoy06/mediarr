@@ -1,0 +1,58 @@
+[package]
+name = "mediarr-app"
+description = "Mediarr server: configuration, lifecycle, HTTP and embedded web interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mediarr"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Argon2id password hashing; salts come from the operating system.
+argon2 = { version = "=0.6.0", features = ["zeroize"] }
+axum = { version = "=0.8.9", default-features = false, features = ["json"] }
+hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "=0.1.23", features = ["http1", "server-graceful", "service", "tokio"] }
+# Session tokens: operating system randomness and constant-time comparison.
+ctutils = "=0.4.9"
+getrandom = "=0.4.4"
+serde_json = "=1.0.157"
+# Outbound indexer requests (ADR-013). `logging` stays off so that TLS writes no log.
+http-body-util = "=0.1.5"
+rustls-native-certs = "=0.8.5"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+# XML for indexer replies: read-only tree, refuses document types (ADR-012).
+roxmltree = { version = "=0.21.3", default-features = false, features = ["std"] }
+# Terminal input without echo, one key at a time so its length stays bounded.
+crossterm = { version = "=0.29.0", default-features = false, features = ["events", "windows"] }
+# debug-embed: without it, debug builds read assets from disk at run time.
+# Bundled SQLite, so the version is fixed by the lockfile. `hooks` gives the progress
+# handler that lets a database check be stopped (ADR-009).
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "hooks"] }
+rust-embed = { version = "=8.14.0", features = ["debug-embed"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+tokio = { version = "=1.55.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "std"] }
+unicode-normalization = "=0.1.26"
+zeroize = "=1.9.2"
+
+# Already used by crossterm; see the Windows input code in admin.rs.
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi = "=0.9.1"
+
+[dev-dependencies]
+futures-core = "=0.3.34"
+# Throwaway certificates for the transport tests.
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+tempfile = "=3.27.0"
+tokio = { version = "=1.55.1", features = ["io-util", "test-util"] }
+tower = { version = "=0.5.3", features = ["util"] }
+# Test builds only: derives the OpenAPI document from the route types (ADR-010).
+utoipa = "=6.0.0"

@@ -1,0 +1,30 @@
+# Changelog
+
+Notable changes are recorded here. No version has been released, and the versioning scheme is not yet decided.
+
+## Unreleased
+
+### Added
+
+- First runnable foundation: a Rust server with `GET /api/v1/health`, JSON API errors, an embedded Svelte status page, configuration directory validation, bounded connections and graceful shutdown.
+- Response writes that stall for 30 seconds end the connection, and writes are capped at 64 KiB.
+- Default port 8967, with optional automatic assignment through `MEDIARR_BIND` port 0 or Docker.
+- SQLite storage with `mediarr init`, checked migrations, verified upgrade backups and fail-closed startup. A new installation must now run `init` once.
+- `mediarr inspect` and `mediarr recover --accept-possible-data-loss` for a write-ahead log left by a crash. Recovery saves the original files first.
+- `mediarr admin create`, which creates one administrator from a terminal and stores an Argon2id hash. Nobody can sign in yet. The database moves to schema version 2 after a verified backup, and earlier builds cannot open it.
+- `admin create` also refuses passwords listed in an optional `password-blocklist.txt` in the configuration directory. No list is included.
+- `mediarr admin reset-password` replaces the administrator's password from a terminal with the server stopped.
+- Server side of an opt-in sign-in for local development (`MEDIARR_DEV_SIGNIN=1`): sessions in memory and one protected route, the module catalog. Includes a sign-in form, a signed-in view with the module list, and sign-out.
+- A `modules` command listing the nine planned capabilities with stable IDs. None is available yet.
+- A `healthcheck` command and a multi-stage `Dockerfile`, checked on Debian by `scripts/container_smoke.sh`. No image is published.
+- Locked check, smoke and baseline scripts, and a dependency licence policy.
+- Optional `settings.json`, read and strictly validated at start, and `mediarr config check [FILE]`. No module can be enabled yet.
+- A bounded parser for Torznab capability and search replies, tested on synthetic data. Nothing uses it yet: there is no indexer connection, setting or page.
+- A transport for indexer requests, with an address policy and verified TLS.
+- A development-only manual search of a made-up test server on the same computer (`scripts/search_fixture.py`), off unless switched on and its module enabled. No real indexer is supported.
+- A draft [HTTP API description](docs/API.md): an OpenAPI 3.1 file generated from the route types and held to the server by tests. Not yet validated.
+- An on-demand, read-only database check for the signed-in administrator, with start, cancel and result controls.
+- System details for the signed-in administrator (version, running time, database schema) from `GET /api/v1/system`.
+- A read-only setup view for the signed-in administrator, from `GET /api/v1/setup`.
+- Purple light and dark palette, following the system preference, with a matching icon.
+- Phase 0 project documents: README, contributor and security guides, decision records, threat model, dependency plan, integration unknowns, test plan and parity ledger.

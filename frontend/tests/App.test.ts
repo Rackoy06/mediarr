@@ -1,0 +1,810 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../src/App.svelte";
+
+type Reply = () => Response | Promise<Response>;
+
+const request = vi.fn<typeof fetch>();
+/** Queued answers by method and path; the last one repeats. */
+let replies: Record<string, Reply[]> = {};
+
+const json =
+  (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  () =>
+    Response.json(body, { status, headers });
+const offline = () => Promise.reject(new TypeError("offline"));
+const error = (code: string) => ({ error: { code, message: "<b>server</b>" } });
+const account = json(200, { username: "sam", role: "admin" });
+const signedOut = json(401, error("unauthorized"));
+const noRoute = json(404, error("not_found"));
+const healthy = json(200, { status: "ok" });
+const catalog = json(200, [
+  { id: "movies", name: "Movies", status: "planned", available: false },
+  { id: "odd", name: "<img src=x>", status: "planned", available: false },
+]);
+
+const overview = (source: string, over: object = {}) =>
+  json(200, {
+    source,
+    modules: [
+      {
+        id: "movies",
+        name: "Movies",
+        status: "planned",
+        available: false,
+        enabled: false,
+        ...over,
+      },
+    ],
+  });
+
+const details = (uptime: unknown, over: object = {}) =>
+  json(200, {
+    version: "0.0.0",
+    uptime_seconds: uptime,
+    schema_version: 2,
+    ...over,
+  });
+
+const ID = "00000000000000ab";
+const checked = (
+  state: string,
+  outcome: string | null = null,
+  problem: string | null = null,
+  status = state === "not_run" ? 200 : 202,
+) =>
+  json(status, {
+    id: state === "not_run" ? null : ID,
+    state,
+    outcome,
+    problem,
+    seconds: state === "not_run" ? null : 1,
+  });
+
+beforeEach(() => {
+  replies = {
+    "GET /api/v1/setup": [overview("defaults")],
+    "GET /api/v1/system": [details(5)],
+    "GET /api/v1/diagnostics/database-check": [checked("not_run")],
+  };
+  request.mockImplementation(async (path, init) => {
+    const key = `${init?.method ?? "GET"} ${String(path)}`;
+    const queue = replies[key] ?? [];
+    const reply = queue.length > 1 ? queue.shift() : queue[0];
+    if (!reply) throw new Error(`no reply for ${key}`);
+    return reply();
+  });
+  vi.stubGlobal("fetch", request);
+});
+afterEach(() => {
+  cleanup();
+  request.mockReset();
+  vi.unstubAllGlobals();
+});
+
+const page = () => document.body.textContent ?? "";
+const shows = (text: string) => waitFor(() => expect(page()).toContain(text));
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const field = (label: string) =>
+  screen.getByLabelText<HTMLInputElement>(label, { selector: "input" });
+const calls = () =>
+  request.mock.calls.map(
+    ([path, init]) => `${init?.method ?? "GET"} ${String(path)}`,
+  );
+
+async function enter(password = "zebra-quilt-canary-7391") {
+  await fireEvent.input(field("User name"), { target: { value: "sam" } });
+  await fireEvent.input(field("Password"), { target: { value: password } });
+  await fireEvent.submit(field("Password").closest("form") as HTMLFormElement);
+}
+
+async function form() {
+  replies["GET /api/v1/session"] = [signedOut];
+  render(App);
+  await shows("For development on this computer only.");
+}
+
+describe("without the sign-in routes", () => {
+  beforeEach(() => (replies["GET /api/v1/session"] = [noRoute]));
+
+  it("shows the status page as before", async () => {
+    replies["GET /api/v1/health"] = [healthy];
+    render(App);
+    await shows("Mediarr is running");
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the server errors", json(503, {})],
+    ["the reply is HTML", () => new Response("<html></html>")],
+    ["the status is unknown", json(200, { status: "?" })],
+    ["the reply is null", json(200, null)],
+  ])("reports an unreachable server when %s", async (_, reply) => {
+    replies["GET /api/v1/health"] = [reply];
+    render(App);
+    await shows("Can’t reach Mediarr");
+  });
+
+  it("checks again, keeping focus and ignoring repeated clicks", async () => {
+    let respond: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/health"] = [
+      offline,
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    render(App);
+    await shows("Can’t reach Mediarr");
+    button("Check again").focus();
+    await fireEvent.click(button("Check again"));
+    await fireEvent.click(button("Check again"));
+    expect(button("Check again").getAttribute("aria-disabled")).toBe("true");
+    expect(calls().filter((call) => call.endsWith("health"))).toHaveLength(2);
+    respond(Response.json({ status: "ok" }));
+    await shows("Mediarr is running");
+    expect(document.activeElement).toBe(button("Check again"));
+  });
+});
+
+describe("opening the page with sign-in on", () => {
+  it("offers to check again when the server cannot be reached", async () => {
+    replies["GET /api/v1/session"] = [offline, signedOut];
+    render(App);
+    await shows("Can’t reach Mediarr");
+    await fireEvent.click(button("Check again"));
+    await shows("For development on this computer only.");
+  });
+
+  it("names the only address that works", async () => {
+    replies["GET /api/v1/session"] = [json(403, error("request_refused"))];
+    render(App);
+    await shows("Sign-in works only at");
+    const link = screen.getByRole<HTMLAnchorElement>("link");
+    expect(link.href).toMatch(/^http:\/\/mediarr\.localhost(:\d+)?\/$/);
+    expect(screen.queryByLabelText("Password")).toBeNull();
+  });
+
+  it("shows the catalog at once when already signed in, as after a reload", async () => {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+    render(App);
+    await shows("Signed in as sam");
+    await shows("Movies");
+    // Server text stays text.
+    expect(page()).toContain("<img src=x>");
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.activeElement?.tagName).toBe("H2");
+  });
+});
+
+describe("signing in", () => {
+  it("sends one same-origin JSON request and forgets the password at once", async () => {
+    await form();
+    let respond: (response: Response) => void = () => undefined;
+    replies["POST /api/v1/session"] = [
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    replies["GET /api/v1/modules"] = [catalog];
+    await enter();
+    expect(field("Password").value).toBe("");
+    expect(field("Password").readOnly).toBe(true);
+    await fireEvent.submit(
+      field("Password").closest("form") as HTMLFormElement,
+    );
+    const posts = request.mock.calls.filter(([, i]) => i?.method === "POST");
+    expect(posts).toHaveLength(1);
+    const init = posts[0]?.[1];
+    expect(init?.credentials).toBe("same-origin");
+    expect(init?.redirect).toBe("error");
+    expect(init?.headers).toEqual({
+      "X-Mediarr-Request": "1",
+      "Content-Type": "application/json",
+    });
+    expect(init?.body).toBe(
+      '{"username":"sam","password":"zebra-quilt-canary-7391"}',
+    );
+    respond(Response.json({ username: "sam", role: "admin" }));
+    await shows("Signed in as sam");
+    expect(page()).not.toContain("canary");
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it("cannot be sent by the browser itself", async () => {
+    await form();
+    const element = field("Password").closest("form") as HTMLFormElement;
+    expect(element.getAttribute("action")).toBeNull();
+    expect([...element.querySelectorAll("input[name]")]).toHaveLength(0);
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    replies["POST /api/v1/session"] = [signedOut];
+    element.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(field("Password").getAttribute("maxlength")).toBeNull();
+  });
+
+  it.each([
+    [json(401, error("invalid_credentials")), "may no longer be used"],
+    [json(400, error("invalid_request")), "may no longer be used"],
+    [
+      json(429, error("too_many_attempts"), { "Retry-After": "8" }),
+      "Wait 8 seconds",
+    ],
+    [
+      json(429, error("too_many_attempts"), { "Retry-After": "1" }),
+      "Wait 1 second,",
+    ],
+    [json(429, error("sign_in_stopped")), "until Mediarr is restarted"],
+    [json(503, error("sign_in_unavailable")), "server’s log"],
+    [json(500, {}), "did not answer"],
+    [offline, "did not answer"],
+  ])("explains a refusal and clears the password", async (reply, message) => {
+    await form();
+    replies["POST /api/v1/session"] = [reply];
+    await enter();
+    await shows(message);
+    expect(screen.getByRole("alert").textContent).toContain(message);
+    expect(field("Password").value).toBe("");
+    expect(field("Password").readOnly).toBe(false);
+    expect(field("User name").value).toBe("sam");
+    await waitFor(() => expect(document.activeElement).toBe(field("Password")));
+    expect(page()).not.toContain("server</b>");
+    expect(page()).not.toContain("canary");
+  });
+
+  it("points to the right address when the server refuses this one", async () => {
+    await form();
+    replies["POST /api/v1/session"] = [json(403, error("request_refused"))];
+    await enter();
+    await shows("Sign-in works only at");
+  });
+});
+
+describe("signed in", () => {
+  async function signedIn() {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+    render(App);
+    await shows("Movies");
+  }
+
+  it.each([[() => new Response(null, { status: 204 })], [signedOut]])(
+    "signs out",
+    async (reply) => {
+      await signedIn();
+      replies["DELETE /api/v1/session"] = [reply];
+      await fireEvent.click(button("Sign out"));
+      await shows("You are signed out.");
+      const init = request.mock.calls.at(-1)?.[1];
+      expect(init?.headers).toEqual({ "X-Mediarr-Request": "1" });
+      expect(page()).not.toContain("Movies");
+    },
+  );
+
+  it("does not claim to be signed out when the server did not answer", async () => {
+    await signedIn();
+    replies["DELETE /api/v1/session"] = [offline];
+    await fireEvent.click(button("Sign out"));
+    await shows("you may still be signed in");
+    expect(page()).toContain("Signed in as sam");
+  });
+
+  /** A reload of the list whose answer arrives when the test says. */
+  async function slowReload() {
+    await signedIn();
+    let respond: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/modules"] = [
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    await fireEvent.click(button("Reload list"));
+    return (response: Response) => respond(response);
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const ended = () => Response.json(error("unauthorized"), { status: 401 });
+
+  it("is not told the session ended by an answer that follows sign-out", async () => {
+    const answer = await slowReload();
+    replies["DELETE /api/v1/session"] = [
+      () => new Response(null, { status: 204 }),
+    ];
+    await fireEvent.click(button("Sign out"));
+    await shows("You are signed out.");
+    answer(ended());
+    await settle();
+    expect(page()).toContain("You are signed out.");
+    expect(page()).not.toContain("Your session has ended.");
+  });
+
+  it("ignores a list answer that arrives while signing out", async () => {
+    const answer = await slowReload();
+    let leave: (response: Response) => void = () => undefined;
+    replies["DELETE /api/v1/session"] = [
+      () => new Promise((resolve) => (leave = resolve)),
+    ];
+    await fireEvent.click(button("Sign out"));
+    expect(button("Reload list").getAttribute("aria-disabled")).toBe("true");
+    answer(ended());
+    await settle();
+    expect(page()).toContain("Signed in as sam");
+    leave(new Response(null, { status: 204 }));
+    await shows("You are signed out.");
+  });
+
+  it("is not thrown out of a new session by the old view's answer", async () => {
+    const answer = await slowReload();
+    replies["DELETE /api/v1/session"] = [
+      () => new Response(null, { status: 204 }),
+    ];
+    await fireEvent.click(button("Sign out"));
+    await shows("You are signed out.");
+    replies["POST /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+    await enter();
+    await shows("Movies");
+    answer(ended());
+    await settle();
+    expect(page()).toContain("Signed in as sam");
+  });
+
+  it("returns to the form when the session has ended", async () => {
+    await signedIn();
+    replies["GET /api/v1/modules"] = [signedOut];
+    await fireEvent.click(button("Reload list"));
+    await shows("Your session has ended.");
+    expect(page()).not.toContain("Movies");
+    expect(document.activeElement?.textContent).toBe("Sign in");
+  });
+
+  it.each([offline, json(500, {}), json(200, [{ id: 1 }])])(
+    "says when the list cannot be loaded",
+    async (reply) => {
+      replies["GET /api/v1/session"] = [account];
+      replies["GET /api/v1/modules"] = [reply];
+      render(App);
+      await shows("could not be loaded");
+    },
+  );
+});
+
+describe("setup overview", () => {
+  const signedIn = () => {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+  };
+  const region = () => screen.getByRole("region", { name: "Setup" });
+  const requests = () =>
+    calls().filter((call) => call === "GET /api/v1/setup").length;
+
+  it("describes the defaults and offers nothing to change", async () => {
+    signedIn();
+    render(App);
+    await shows("there was no settings.json");
+    expect(region().textContent).toContain("None yet.");
+    expect(region().textContent).toContain("mediarr config check");
+    expect(region().textContent).toContain("restart Mediarr");
+    expect(
+      region().querySelectorAll("input, select, button, progress, a"),
+    ).toHaveLength(0);
+    expect(requests()).toBe(1);
+  });
+
+  it("says when a file was read and names what it enabled", async () => {
+    signedIn();
+    replies["GET /api/v1/setup"] = [
+      overview("file", { enabled: true, available: true }),
+    ];
+    render(App);
+    await shows("Read from settings.json");
+    expect(region().textContent).toContain("Movies");
+    expect(region().textContent).toContain("1 of 1.");
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the server errors", json(503, {})],
+    ["the source is unknown", overview("memory")],
+    ["a flag is not a boolean", overview("file", { enabled: "no" })],
+    ["the reply is null", json(200, null)],
+  ])("can be asked again when %s", async (_, reply) => {
+    signedIn();
+    replies["GET /api/v1/setup"] = [reply, overview("defaults")];
+    render(App);
+    await shows("The setup could not be loaded.");
+    await shows("Movies");
+    await fireEvent.click(button("Load setup"));
+    await shows("there was no settings.json");
+    expect(page()).not.toContain("could not be loaded");
+  });
+
+  it("returns to the form when the session has ended", async () => {
+    signedIn();
+    replies["GET /api/v1/setup"] = [signedOut];
+    render(App);
+    await shows("Your session has ended.");
+  });
+
+  it("drops an answer that arrives after sign-out", async () => {
+    signedIn();
+    let respond: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/setup"] = [
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    replies["DELETE /api/v1/session"] = [
+      () => new Response(null, { status: 204 }),
+    ];
+    render(App);
+    await shows("Loading the setup…");
+    await fireEvent.click(button("Sign out"));
+    await shows("You are signed out.");
+    respond(Response.json({ error: {} }, { status: 401 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page()).toContain("You are signed out.");
+    expect(page()).not.toContain("Your session has ended.");
+  });
+
+  it("can be loaded after a sign-out that failed while it was loading", async () => {
+    signedIn();
+    let respond: (response: Response) => void = () => undefined;
+    let leave: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/setup"] = [
+      () => new Promise((resolve) => (respond = resolve)),
+      overview("defaults"),
+    ];
+    replies["DELETE /api/v1/session"] = [
+      () => new Promise((resolve) => (leave = resolve)),
+    ];
+    render(App);
+    await shows("Loading the setup…");
+    await fireEvent.click(button("Sign out"));
+    respond(Response.json({}, { status: 401 }));
+    await shows("Load setup");
+    leave(new Response(null, { status: 503 }));
+    await shows("Sign-out did not reach Mediarr");
+    await fireEvent.click(button("Load setup"));
+    await shows("there was no settings.json");
+  });
+});
+
+describe("test search", () => {
+  beforeEach(() => {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+  });
+
+  it.each([
+    [{ status: "planned", enabled: false }, false],
+    [{ status: "test_fixture", available: true, enabled: false }, false],
+    [{ status: "test_fixture", available: true, enabled: true }, true],
+  ])("is offered only when the server says it is on (%#)", async (over, on) => {
+    replies["GET /api/v1/setup"] = [overview("file", over)];
+    render(App);
+    await shows("Read from settings.json");
+    expect(screen.queryByLabelText("Search text") !== null).toBe(on);
+    expect(calls()).not.toContain("POST /api/v1/indexers/search");
+  });
+});
+
+describe("system details", () => {
+  const signedIn = () => {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+  };
+  const region = () => screen.getByRole("region", { name: "System" });
+  const refresh = () => button("Refresh system details");
+  const requests = () =>
+    calls().filter((call) => call === "GET /api/v1/system").length;
+  const says = (text: string) =>
+    waitFor(() => expect(region().textContent).toContain(text));
+
+  it.each([
+    [0, "0 seconds"],
+    [1, "1 second"],
+    [59, "59 seconds"],
+    [60, "1 minute"],
+    [3_600, "1 hour, 0 minutes"],
+    [3_725, "1 hour, 2 minutes"],
+    [90_061, "1 day, 1 hour, 1 minute"],
+    [172_800, "2 days, 0 hours, 0 minutes"],
+  ])("writes %i seconds as %s", async (seconds, text) => {
+    signedIn();
+    replies["GET /api/v1/system"] = [details(seconds)];
+    render(App);
+    await says(text);
+    expect(region().textContent).toContain("0.0.0");
+    expect(region().textContent).toContain("Database schema at start");
+  });
+
+  it("asks again only when told to, once at a time", async () => {
+    signedIn();
+    let respond: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/system"] = [
+      details(5),
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    render(App);
+    await says("5 seconds");
+    expect(requests()).toBe(1);
+    refresh().focus();
+    await fireEvent.click(refresh());
+    await fireEvent.click(refresh());
+    expect(refresh().getAttribute("aria-disabled")).toBe("true");
+    expect(region().textContent).toContain("5 seconds");
+    expect(requests()).toBe(2);
+    respond(await details(120)());
+    await says("2 minutes");
+    expect(document.activeElement).toBe(refresh());
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the server errors", json(503, {})],
+    ["the uptime is negative", details(-1)],
+    ["the uptime is a fraction", details(1.5)],
+    ["the uptime is text", details("5")],
+    ["the schema is missing", details(5, { schema_version: undefined })],
+    ["the reply is null", json(200, null)],
+  ])("drops the old reading when %s", async (_, reply) => {
+    signedIn();
+    replies["GET /api/v1/system"] = [details(5), reply, details(60)];
+    render(App);
+    await says("5 seconds");
+    await fireEvent.click(refresh());
+    await says("could not be loaded");
+    expect(region().textContent).not.toContain("5 seconds");
+    await fireEvent.click(refresh());
+    await says("1 minute");
+    expect(region().textContent).not.toContain("could not be loaded");
+  });
+
+  it("returns to the form when the session has ended", async () => {
+    signedIn();
+    replies["GET /api/v1/system"] = [details(5), signedOut];
+    render(App);
+    await says("5 seconds");
+    await fireEvent.click(refresh());
+    await shows("Your session has ended.");
+  });
+
+  it("drops an answer that arrives after sign-out", async () => {
+    signedIn();
+    let respond: (response: Response) => void = () => undefined;
+    replies["GET /api/v1/system"] = [
+      () => new Promise((resolve) => (respond = resolve)),
+    ];
+    replies["DELETE /api/v1/session"] = [
+      () => new Response(null, { status: 204 }),
+    ];
+    render(App);
+    await shows("Loading the system details…");
+    await fireEvent.click(button("Sign out"));
+    await shows("You are signed out.");
+    respond(Response.json({}, { status: 401 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page()).not.toContain("Your session has ended.");
+  });
+});
+
+describe("database check", () => {
+  const PATH = "/api/v1/diagnostics/database-check";
+  const read = (state: string, outcome?: string, problem?: string) =>
+    checked(state, outcome, problem, 200);
+  const asked = (method: string) =>
+    calls().filter((call) => call.startsWith(`${method} ${PATH}`)).length;
+  const tick = async (ms = 0) => {
+    for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let turn = 0; turn < 5; turn++) await vi.advanceTimersByTimeAsync(0);
+  };
+  const disabled = (name: string) =>
+    button(name).getAttribute("aria-disabled") === "true";
+  const click = async (name: string) => {
+    await fireEvent.click(button(name));
+    await tick();
+  };
+
+  async function open(...states: Reply[]) {
+    replies["GET /api/v1/session"] = [account];
+    replies["GET /api/v1/modules"] = [catalog];
+    if (states.length) replies[`GET ${PATH}`] = states;
+    const view = render(App);
+    await tick();
+    return view;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads once and neither starts nor polls by itself", async () => {
+    await open();
+    await tick(10_000);
+    expect(page()).toContain("No check has run since Mediarr started.");
+    expect(asked("GET")).toBe(1);
+    expect(asked("POST")).toBe(0);
+    expect(disabled("Cancel check")).toBe(true);
+    await click("Cancel check");
+    expect(asked("DELETE")).toBe(0);
+  });
+
+  it("starts on a click, polls until finished and then stops", async () => {
+    replies[`POST ${PATH}`] = [checked("running")];
+    await open(
+      read("not_run"),
+      read("running"),
+      read("finished", "no_problems"),
+    );
+    button("Check database").focus();
+    await fireEvent.click(button("Check database"));
+    await fireEvent.click(button("Check database"));
+    await tick();
+    expect(asked("POST")).toBe(1);
+    expect(page()).toContain("Checking the database…");
+    await tick(999);
+    expect(asked("GET")).toBe(1);
+    await tick(1);
+    expect(asked("GET")).toBe(2);
+    await tick(1000);
+    expect(page()).toContain("No problems found.");
+    expect(page()).toContain("does not prove");
+    await tick(60_000);
+    expect(asked("GET")).toBe(3);
+    expect(asked("POST")).toBe(1);
+    expect(document.activeElement).toBe(button("Check database"));
+  });
+
+  it.each([
+    ["problems_found", "damaged", "found damage"],
+    ["problems_found", "foreign_key", "records that are missing"],
+    ["problems_found", "unrecognised", "not laid out"],
+    ["cancelled", undefined, "was cancelled"],
+    ["timed_out", undefined, "took too long"],
+    ["could_not_check", undefined, "could not be checked"],
+  ])("explains %s %s", async (outcome, problem, text) => {
+    await open(read("finished", outcome, problem));
+    expect(page()).toContain(text);
+    expect(page()).not.toContain("No problems found.");
+    expect(disabled("Check database")).toBe(false);
+  });
+
+  it("cancels the running check by its ID and shows that it is stopping", async () => {
+    replies[`DELETE ${PATH}/${ID}`] = [checked("stopping")];
+    await open(read("running"), read("finished", "cancelled"));
+    button("Cancel check").focus();
+    await click("Cancel check");
+    expect(asked("DELETE")).toBe(1);
+    expect(page()).toContain("Stopping. The check has not ended yet.");
+    expect(disabled("Cancel check")).toBe(true);
+    expect(disabled("Check database")).toBe(true);
+    await tick(1000);
+    expect(page()).toContain("The check was cancelled.");
+    expect(document.activeElement).toBe(button("Cancel check"));
+  });
+
+  it("sends a cancel only after a poll that is on its way", async () => {
+    let respond: (response: Response) => void = () => undefined;
+    replies[`DELETE ${PATH}/${ID}`] = [checked("stopping")];
+    await open(
+      read("running"),
+      () => new Promise((resolve) => (respond = resolve)),
+      read("stopping"),
+    );
+    await tick(1000);
+    expect(asked("GET")).toBe(2);
+    await tick(10_000);
+    expect(asked("GET")).toBe(2);
+    await click("Cancel check");
+    expect(asked("DELETE")).toBe(0);
+    respond(await read("running")());
+    await tick();
+    expect(asked("DELETE")).toBe(1);
+    expect(page()).toContain("Stopping.");
+  });
+
+  it.each([
+    ["start", `POST ${PATH}`, "not_run", "Check database", "already running"],
+    ["cancel", `DELETE ${PATH}/${ID}`, "running", "Cancel check", "no longer"],
+  ])(
+    "reads the state again after a %s conflict",
+    async (_, key, state, name, text) => {
+      replies[key] = [json(409, error("conflict"))];
+      await open(read(state), read("finished", "no_problems"));
+      await click(name);
+      expect(page()).toContain(text);
+      expect(page()).toContain("No problems found.");
+      expect(asked("GET")).toBe(2);
+    },
+  );
+
+  it.each([
+    ["the network fails", offline, "did not confirm"],
+    ["the server cannot", json(503, error("x")), "cannot be started now"],
+  ])("does not try again by itself when %s", async (_, reply, text) => {
+    replies[`POST ${PATH}`] = [reply];
+    await open();
+    await click("Check database");
+    await tick(10_000);
+    expect(page()).toContain(text);
+    expect(asked("POST")).toBe(1);
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the server errors", json(500, {})],
+    ["the state is unknown", read("paused")],
+    ["a finished check has no outcome", read("finished")],
+    ["a running check has an outcome", read("running", "no_problems")],
+    ["the ID is not one", json(200, { id: "../x", state: "running" })],
+  ])("stops polling and offers a refresh when %s", async (_, reply) => {
+    await open(read("running"), reply, read("finished", "no_problems"));
+    await tick(1000);
+    expect(page()).toContain("status could not be loaded");
+    expect(page()).not.toContain("Checking the database…");
+    await tick(10_000);
+    expect(asked("GET")).toBe(2);
+    await click("Refresh check status");
+    expect(page()).toContain("No problems found.");
+    expect(page()).not.toContain("could not be loaded");
+  });
+
+  it("gives up polling after a minute and says so", async () => {
+    await open(read("stopping"));
+    await tick();
+    for (let second = 0; second < 90; second++) await tick(1000);
+    expect(asked("GET")).toBe(61);
+    expect(page()).toContain("Still not finished.");
+  });
+
+  it("returns to the form when the session has ended, as after a restart", async () => {
+    await open(read("running"), signedOut);
+    await tick(1000);
+    expect(page()).toContain("Your session has ended.");
+    await tick(10_000);
+    expect(asked("GET")).toBe(2);
+    expect(asked("POST")).toBe(0);
+  });
+
+  it("asks nothing more once signed out, and drops a late answer", async () => {
+    let respond: (response: Response) => void = () => undefined;
+    replies["DELETE /api/v1/session"] = [
+      () => new Response(null, { status: 204 }),
+    ];
+    await open(
+      read("running"),
+      () => new Promise((resolve) => (respond = resolve)),
+    );
+    await tick(1000);
+    await click("Sign out");
+    expect(page()).toContain("You are signed out.");
+    respond(Response.json({}, { status: 401 }));
+    await tick(10_000);
+    expect(page()).not.toContain("Your session has ended.");
+    expect(asked("GET")).toBe(2);
+  });
+
+  it("stops polling when the view is closed", async () => {
+    const view = await open(read("running"));
+    view.unmount();
+    await tick(10_000);
+    expect(asked("GET")).toBe(1);
+  });
+
+  it("carries on polling when signing out fails", async () => {
+    let leave: (response: Response) => void = () => undefined;
+    replies["DELETE /api/v1/session"] = [
+      () => new Promise((resolve) => (leave = resolve)),
+    ];
+    await open(read("running"), read("finished", "no_problems"));
+    await click("Sign out");
+    await tick(5000);
+    expect(asked("GET")).toBe(1);
+    leave(new Response(null, { status: 503 }));
+    await tick(1000);
+    expect(page()).toContain("No problems found.");
+  });
+});

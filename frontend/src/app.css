@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light dark;
+  --background: #f8f6fc;
+  --text: #241b32;
+  --muted: #5e526d;
+  --accent: #6337a1;
+  --on-accent: #ffffff;
+  --danger: #a3264f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #17131f;
+    --text: #f5efff;
+    --muted: #bdafcc;
+    --accent: #c6a4ff;
+    --on-accent: #23143a;
+    --danger: #ff9bae;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 12vh, 7rem) 1.25rem 2rem;
+}
+
+.brand {
+  margin: 0 0 2rem;
+  font-size: 1.25rem;
+  color: var(--accent);
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+h3 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+p {
+  margin: 0;
+  color: var(--muted);
+}
+
+button {
+  min-height: 2.75rem;
+  margin-top: 2rem;
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--muted);
+  color: var(--text);
+}
+
+button[aria-disabled="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--muted);
+  color: var(--muted);
+  cursor: default;
+}
+
+input {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+}
+
+label {
+  display: block;
+  margin-top: 1.25rem;
+  font-weight: 600;
+}
+
+:is(button, input, a):focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+
+/* A view's heading takes focus so that it is announced; it is not a control. */
+h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+a {
+  color: var(--accent);
+}

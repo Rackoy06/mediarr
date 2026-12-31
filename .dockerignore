@@ -1,0 +1,10 @@
+# Only the inputs of the build are sent to Docker.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!frontend
+frontend/dist
+frontend/node_modules
+frontend/tests
+**/.env*

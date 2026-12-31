@@ -1,0 +1,17 @@
+//! Mediarr server. The binary in `main.rs` wires these parts together.
+
+pub mod accounts;
+pub mod admin;
+pub mod blocklist;
+pub mod config;
+pub mod dbcheck;
+pub mod healthcheck;
+pub mod http;
+pub mod modules;
+pub mod outbound;
+pub mod server;
+pub mod settings;
+pub mod signin;
+pub mod storage;
+pub mod torznab;
+mod write_timeout;
