@@ -18,7 +18,7 @@ Each significant decision gets a file named `ADR-NNN-title.md` with its status, 
 | [012](ADR-012-indexers-read-only.md) | A read-only Indexers module | Reviewed by GPT: parser only approved; transport and keys open | 2026-12-31 |
 | [013](ADR-013-indexer-transport.md) | Outbound transport and security for indexers | Transport accepted by GPT; the server uses it only for the development test search | 2026-12-31 |
 | [014](ADR-014-development-search.md) | Manual search of a development test server | Accepted by GPT for Windows testing, test fixture only | 2026-12-31 |
-| [015](ADR-015-sign-in-from-another-device.md) | Sign-in from another device | Proposal; awaiting GPT review and the owner | 2026-12-31 |
+| [015](ADR-015-sign-in-from-another-device.md) | Sign-in from another device | Proposal reviewed by GPT; needs the owner's proxy details and approval | 2026-12-31 |
 
 ## Awaiting a decision
 

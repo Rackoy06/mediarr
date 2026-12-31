@@ -1,6 +1,6 @@
 # ADR-015: Sign-in from another device
 
-- Status: **proposal only.** Nothing is implemented. Needs GPT's design review, then the owner's explicit approval: it changes who can reach sign-in.
+- Status: **proposal only.** Nothing is implemented. GPT has reviewed it and recommends a limited trial, as written below. It still needs the owner's explicit approval: it changes who can reach sign-in.
 - Date: 2026-12-31
 - Would extend [ADR-007](ADR-007-sign-in.md), which allows sign-in on loopback only.
 
@@ -8,7 +8,7 @@
 
 The owner runs containers with Dockge on TrueNAS SCALE and browses from another device. A published container port then shows only the status page: no sign-in, so no setup view, database check or test search. Nothing signed-in can be tried where it will actually be used.
 
-## Proposed: behind the operator's HTTPS reverse proxy, home network only
+## Proposed: a limited trial, home network only, behind the operator's HTTPS proxy
 
 ```
 browser ── HTTPS ──> reverse proxy ── HTTP, private container network ──> Mediarr
@@ -17,35 +17,58 @@ browser ── HTTPS ──> reverse proxy ── HTTP, private container networ
 | Point | Proposal |
 |---|---|
 | Switch | `MEDIARR_PUBLIC_ORIGIN=https://<name>[:port]`, off by default and separate from the development switch; both set is an error |
-| Accepted | `Host` and `Origin` exactly that origin. `http`, a path or a second name is refused at start |
-| Forwarded headers | Not read, so nothing is trusted from them |
+| Origin | One canonical origin, validated at start: `https`, a name and optional port, no path, trailing slash, user name, query or second value |
+| Accepted | `Host` exactly as the browser sent it and `Origin` exactly the canonical one |
+| Forwarded headers | Ignored by Mediarr |
 | Cookie and CSRF | Unchanged: `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`, origin and custom header |
-| Exposure | Mediarr's port is not published; only the proxy shares its container network |
-| Accounts | As now: one administrator made from a terminal, blocklist file required |
+| Backend port | **Not published.** Mediarr shares a container network with the proxy only |
+| Accounts | One administrator made from a terminal; blocklist file required |
 
-**What Mediarr cannot check:** that the hop to it is private, or that the proxy really serves HTTPS. A published Mediarr port would carry passwords in clear if someone typed its address; the `Host` check refuses that request, but only after it has crossed the network. The instructions must not publish the port.
+The proxy must, as part of the trial:
 
-## Must be decided before any code
+- pass the original `Host` unchanged and strip forwarded headers a client sent;
+- admit only the intended home network, with no port forwarded from the router;
+- limit sign-in request rate, body size and time, before they reach Mediarr;
+- serve Mediarr at the root of its name: no path prefix or rewriting.
 
-1. **Guessing and lockout.** Today 100 failures stop sign-in until restart, so anyone on the network could lock the owner out, and a restart clears the count. Behind a proxy every client looks the same. Options: a capped delay with no full stop (weaker against NIST's limit); a persisted counter (needs the durability decision of [ADR-004](ADR-004-durability.md)); or per-client limits from a trusted proxy header (adds trust rules). ADR-007's delay counted during verification is also to be revisited.
-2. **Sessions.** Proposed: stay in memory, so no database write is added.
-3. **Public internet.** Proposed: not supported, stated plainly. It needs its own review.
-4. **The test search.** Its fixed `127.0.0.1` boundary can stay: a sidecar running the test program in Mediarr's network namespace (`network_mode: "service:mediarr"`) reaches it. This needs a Python image in the trial file, not in Mediarr.
-5. **Cost on the NAS.** Password hashing time and memory there are unmeasured.
+**What Mediarr cannot check:** that the hop to it is private, that the proxy serves HTTPS, or that any of the proxy rules above are in place. A published backend port would carry a password in clear before the `Host` check refused it.
+
+## Guessing and lockout
+
+Keep one Argon2 verification at a time for the whole application, and a capped wait **counted from the failure**, not from the start of verification. Drop the full stop after 100 failures for this mode: anyone on the network could otherwise lock the owner out until a restart. Do not limit by client address inside Mediarr, which sees only the proxy. Per-client rate limiting is the proxy's job.
+
+This is weaker than NIST's limit of 100 consecutive failures, and someone on the network can still slow the owner's sign-in while attacking. Both are accepted only for the trial. The counter stays in memory, so there are no database writes.
+
+## Trial limits
+
+- **Expiry:** the switch takes an end date, and Mediarr refuses to start in this mode after it and ends the mode if it passes while running. The length is for the owner to agree; two weeks is proposed.
+- **Recovery:** unset the variable and restart. That returns to the status page, ends every session and changes no data. A forgotten password is reset with `admin reset-password` as now.
+- **Public internet:** not supported.
+- **Sessions:** in memory, as now.
+
+## Acceptance before the trial
+
+In the disposable virtual machine, with a real reverse proxy and a throwaway certificate:
+
+- every refusal at start, and the expiry;
+- wrong, missing, repeated and extra `Host` and `Origin`; cross-site requests; forged forwarded headers;
+- the backend unreachable from the host and from every other container network, and no way past the proxy;
+- the proxy's network restriction and limits, shown by refused requests;
+- no password, cookie or session in Mediarr's or the proxy's logs, and none in the image or compose file;
+- lockout behaviour, three browsers, unchanged loopback development sign-in, unchanged database bytes.
+
+## The test search
+
+Its fixed `127.0.0.1` boundary can stay: a sidecar running the test program in Mediarr's network namespace (`network_mode: "service:mediarr"`) reaches it. This needs a Python image in the trial file, not in Mediarr. Password hashing time on the NAS is unmeasured.
 
 ## Alternatives
 
 | Option | Why not first |
 |---|---|
 | TLS inside Mediarr with the operator's certificate | No proxy needed, but Mediarr takes on certificates and a TLS server, and the `ring` question of [ADR-013](ADR-013-indexer-transport.md) |
-| SSH tunnel to a loopback bind | No new code, but needs a host network in Docker and is not how anyone would use it |
+| SSH tunnel to a loopback bind | Needs a host network in Docker and is not how anyone would use it |
 | Plain HTTP on the home network | Sends the password and session readable. Not offered |
 
-## Tests it would need
+## Before asking for approval
 
-Every refusal at start; wrong, missing and extra `Host` and `Origin`; forged forwarded headers ignored; lockout behaviour; a real reverse proxy with a throwaway certificate in the disposable VM; the three browsers; unchanged loopback development sign-in.
-
-## Questions for the owner, after review
-
-1. May Mediarr accept sign-in from other devices on your home network, over HTTPS?
-2. Do you already run a reverse proxy with a certificate and a name for it (for example Nginx Proxy Manager, Traefik or Caddy), or Tailscale?
+Know what the owner actually has: a reverse proxy (which one), a name that resolves to it on the home network, and a certificate the browser trusts. Without those the trial cannot run. Then ask for explicit approval to build it.
