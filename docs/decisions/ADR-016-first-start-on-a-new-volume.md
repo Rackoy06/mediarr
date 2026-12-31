@@ -22,7 +22,8 @@ replaces it. With it, and in the same way with `init` in the image, a database i
 - it holds nothing, or only the empty lock file of an earlier try;
 - and, under the instance lock, that is still so.
 
-With a database present the ordinary checks open it. Anything else is refused and left as it
+Making or opening a database writes a mark into the lock file, so that a database lost later
+is refused and not made again. With a database present the ordinary checks open it. Anything else is refused and left as it
 is. No database is made while running as root. A native installation is unaffected: nothing here
 applies without the image's `/etc/mediarr-container` file, which no container setting can
 override.

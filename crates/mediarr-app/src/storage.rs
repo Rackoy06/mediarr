@@ -261,11 +261,7 @@ pub(crate) fn refuse_existing(directory: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn create(
-    directory: &Path,
-    migrations: &[Migration],
-    _held: &fs::File,
-) -> Result<(), StorageError> {
+fn create(directory: &Path, migrations: &[Migration], held: &fs::File) -> Result<(), StorageError> {
     refuse_existing(directory)?;
 
     // Built privately and hard-linked into place, so a crash cannot leave half a database.
@@ -291,7 +287,23 @@ fn create(
             file_error("publish the database")(error)
         }
     })?;
-    sync_directory(directory)
+    sync_directory(directory)?;
+    mark_used(held)
+}
+
+/// Writes into the lock file that this directory has held a database. An empty lock file
+/// is all that an interrupted first start may leave behind and be tried again (ADR-016);
+/// once a database has existed, losing it must not look like that.
+fn mark_used(lock: &fs::File) -> Result<(), StorageError> {
+    let mark = || -> io::Result<()> {
+        let mut lock: &fs::File = lock;
+        if lock.metadata()?.len() == 0 {
+            lock.write_all(b"used\n")?;
+            lock.sync_all()?;
+        }
+        Ok(())
+    };
+    mark().map_err(file_error("write the lock file"))
 }
 
 /// Gives a finished file its real name, failing if that name is taken. `rename` would
@@ -379,6 +391,8 @@ fn open_checked(
             row.get(0)
         })
         .map_err(database("read the schema version"))?;
+    // Also for a database made before the mark existed.
+    mark_used(&lock)?;
 
     Ok(Store {
         schema_version,

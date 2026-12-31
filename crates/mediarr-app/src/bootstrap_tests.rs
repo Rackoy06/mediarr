@@ -113,9 +113,17 @@ mod linux {
         assert!(storage::open(path).is_ok());
         assert_eq!(prepare_mounted(path).unwrap(), Outcome::InUse);
 
-        // The lock file and anything else left behind show that it has been used.
+        // A lost database is not a new installation, even with nothing but the lock left.
         fs::remove_file(path.join(storage::DATABASE_FILE)).unwrap();
-        fs::write(path.join("settings.json"), "{}").unwrap();
+        for name in contents(path)
+            .keys()
+            .filter(|name| *name != storage::LOCK_FILE)
+        {
+            fs::remove_dir_all(path.join(name))
+                .or_else(|_| fs::remove_file(path.join(name)))
+                .unwrap();
+        }
+        assert_eq!(contents(path).len(), 1);
         assert!(matches!(refused(path), BootstrapError::Unexpected));
     }
 
@@ -204,5 +212,20 @@ mod linux {
             prepare(directory.path()),
             Err(BootstrapError::OtherDirectory)
         ));
+    }
+}
+
+#[test]
+fn a_directory_that_has_held_a_database_is_marked() {
+    for reopen in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = directory.path().join(storage::LOCK_FILE);
+        storage::init(directory.path()).unwrap();
+        if reopen {
+            // As a database made before the mark existed.
+            std::fs::write(&lock, b"").unwrap();
+            drop(storage::open(directory.path()).unwrap());
+        }
+        assert!(std::fs::metadata(&lock).unwrap().len() > 0);
     }
 }
