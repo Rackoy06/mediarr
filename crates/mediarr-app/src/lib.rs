@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod blocklist;
+pub mod bootstrap;
 pub mod config;
 pub mod dbcheck;
 pub mod healthcheck;

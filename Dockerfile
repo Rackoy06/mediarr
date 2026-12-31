@@ -13,10 +13,15 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY --from=web /src/frontend/dist/ frontend/dist/
 RUN cargo build --release --locked --package mediarr-app
+# The marker a new named volume receives from the image (ADR-016).
+RUN install -d -m 0700 /seed/config \
+    && printf 'mediarr new volume marker 1\n' > /seed/config/.mediarr-new-volume \
+    && chmod 0600 /seed/config/.mediarr-new-volume
 
 # Distroless: the C runtime, CA certificates and time zones, with no shell or package manager.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /src/target/release/mediarr /usr/local/bin/mediarr
+COPY --from=build --chown=65532:65532 /seed/ /
 # Published ports cannot reach loopback inside the container.
 ENV MEDIARR_CONFIG_DIR=/config MEDIARR_BIND=0.0.0.0:8967
 EXPOSE 8967

@@ -11,6 +11,7 @@ use std::{
 
 use mediarr_app::{
     admin, blocklist,
+    bootstrap::{self, Outcome},
     config::{self, BIND_VAR, CONFIG_DIR_VAR, Config, ConfigError, DEFAULT_BIND, DEV_SIGN_IN_VAR},
     dbcheck::DatabaseCheck,
     healthcheck,
@@ -46,7 +47,9 @@ fn main() -> ExitCode {
         };
     }
     match arguments.as_slice() {
-        [] => run(),
+        [] => run(false),
+        // Used by the container's compose file only (ADR-016).
+        [Some(bootstrap::FLAG)] => run(true),
         [Some("config"), Some("check")] => check_settings(),
         [Some("init")] => initialize(),
         [Some("healthcheck")] => check_health(),
@@ -83,9 +86,11 @@ fn main() -> ExitCode {
 
 fn usage() -> String {
     format!(
-        "Usage: mediarr [init | healthcheck | admin create | admin reset-password | config check [FILE] | modules | inspect | recover {ACCEPT_LOSS} | --version | --help]\n\n\
+        "Usage: mediarr [init | {new_volume} | healthcheck | admin create | admin reset-password | config check [FILE] | modules | inspect | recover {ACCEPT_LOSS} | --version | --help]\n\n\
          With no argument, starts the server. `init` creates the database for a new\n\
-         installation and never replaces one. `modules` lists the planned modules.\n\
+         installation and never replaces one. `{new_volume}` is for the\n\
+         container image: it also makes the database, but only on a new named volume.\n\
+         `modules` lists the planned modules.\n\
          `config check` validates settings.json, or FILE, and changes nothing.\n\
          `admin create` makes the first account, typed at a terminal.\n\
          `admin reset-password` replaces its password, with the server stopped.\n\
@@ -94,7 +99,8 @@ fn usage() -> String {
          Environment:\n  \
          {CONFIG_DIR_VAR}  Existing directory for Mediarr's data (required)\n  \
          {BIND_VAR}        Address and port to listen on (default {DEFAULT_BIND})\n  \
-         {DEV_SIGN_IN_VAR}  1 for sign-in on this computer only, for development"
+         {DEV_SIGN_IN_VAR}  1 for sign-in on this computer only, for development",
+        new_volume = bootstrap::FLAG
     )
 }
 
@@ -103,7 +109,7 @@ fn initialize() -> ExitCode {
         Ok(config) => config,
         Err(error) => return fail(&error, USAGE_ERROR),
     };
-    match storage::init(&config.directory) {
+    match bootstrap::init(&config.directory) {
         Ok(()) => {
             println!("Created the database. Start Mediarr with `mediarr`.");
             ExitCode::SUCCESS
@@ -245,7 +251,7 @@ fn check_health() -> ExitCode {
     }
 }
 
-fn run() -> ExitCode {
+fn run(new_volume: bool) -> ExitCode {
     let started = Instant::now();
     let config = match Config::from_env() {
         Ok(config) => config,
@@ -271,6 +277,17 @@ fn run() -> ExitCode {
     };
     if fixture.is_some() && !sign_in {
         return fail(&ConfigError::SearchFixtureNeedsSignIn, USAGE_ERROR);
+    }
+    if let Err(error) = bootstrap::check_mounted(&config.directory) {
+        return fail(&error, 1);
+    }
+    // Only when asked for, and only for a volume Docker has just filled from the image.
+    if new_volume {
+        match bootstrap::prepare(&config.directory) {
+            Ok(Outcome::Created) => tracing::info!("new volume: created an empty database"),
+            Ok(Outcome::InUse) => {}
+            Err(error) => return fail(&error, 1),
+        }
     }
     // Held until exit: it keeps the database open and other processes out.
     let opened = if sign_in {

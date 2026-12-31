@@ -214,7 +214,17 @@ pub fn open(directory: &Path) -> Result<Store, StorageError> {
 }
 
 fn init_with(directory: &Path, migrations: &[Migration]) -> Result<(), StorageError> {
-    let _lock = lock(directory)?;
+    let held = lock(directory)?;
+    create(directory, migrations, &held)
+}
+
+/// [`init`] for a caller that already holds the lock of this directory.
+pub(crate) fn init_locked(directory: &Path, held: &fs::File) -> Result<(), StorageError> {
+    create(directory, MIGRATIONS, held)
+}
+
+/// Refuses a directory that holds anything a new database could replace or orphan.
+pub(crate) fn refuse_existing(directory: &Path) -> Result<(), StorageError> {
     for (suffix, name) in [
         ("", DATABASE_FILE),
         ("-wal", "mediarr.db-wal"),
@@ -247,6 +257,16 @@ fn init_with(directory: &Path, migrations: &[Migration]) -> Result<(), StorageEr
             return Err(StorageError::AlreadyExists(present));
         }
     }
+
+    Ok(())
+}
+
+fn create(
+    directory: &Path,
+    migrations: &[Migration],
+    _held: &fs::File,
+) -> Result<(), StorageError> {
+    refuse_existing(directory)?;
 
     // Built privately and hard-linked into place, so a crash cannot leave half a database.
     let scratch = Scratch::new(directory)?;
@@ -371,7 +391,7 @@ fn open_checked(
 }
 
 /// Takes the exclusive lock. The operating system releases it if the process dies.
-fn lock(directory: &Path) -> Result<fs::File, StorageError> {
+pub(crate) fn lock(directory: &Path) -> Result<fs::File, StorageError> {
     let path = directory.join(LOCK_FILE);
     if entry(&path)?.is_some_and(|found| !is_unlinked_file(&found)) {
         return Err(StorageError::UnsupportedLayout(
@@ -771,7 +791,7 @@ fn sync_file(path: &Path) -> Result<(), StorageError> {
 }
 
 #[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), StorageError> {
+pub(crate) fn sync_directory(path: &Path) -> Result<(), StorageError> {
     fs::File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(file_error("flush a directory to disk"))
@@ -779,7 +799,7 @@ fn sync_directory(path: &Path) -> Result<(), StorageError> {
 
 /// Windows offers no way to flush a directory through the standard library.
 #[cfg(not(unix))]
-fn sync_directory(_: &Path) -> Result<(), StorageError> {
+pub(crate) fn sync_directory(_: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 

@@ -120,7 +120,8 @@ check "has no shell" has_no_shell
 chown 65532:65532 "$DATA"
 chmod 700 "$DATA"
 chmod 755 "$OTHER"
-one_off_check "refuses without a mount" 2 "Cannot read the directory" "$IMAGE"
+one_off_check "refuses without a mount" 1 "Nothing is mounted" "$IMAGE"
+one_off_check "refuses init without a mount" 1 "Nothing is mounted" "$IMAGE" init
 one_off_check "refuses before init" 1 "mediarr init" -v "$DATA":/config "$IMAGE"
 one_off_check "init" 0 "Created the database" -v "$DATA":/config "$IMAGE" init
 made=$(database)

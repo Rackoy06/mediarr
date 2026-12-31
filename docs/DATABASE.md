@@ -89,6 +89,24 @@ Mediarr exits without changing the database, its log or its index. **Do not dele
 
 There is no automatic repair, restore or read-only server mode yet. The specification still requires read-only recovery in a later release.
 
+## A database with two names
+
+`init` builds the database in a temporary folder, links it into place as `mediarr.db`, and
+then removes the temporary name. A crash or power cut between those two steps leaves one
+file with two names, and every start refuses it as "a link or not a regular file". Nothing
+is removed automatically.
+
+With Mediarr stopped, copy the whole configuration directory somewhere safe first. Then,
+inside the directory:
+
+```sh
+find . -samefile mediarr.db
+```
+
+Only if this lists exactly `./mediarr.db` and one `./.inspect-…/mediarr.db` is it this case.
+Remove that second name, not `mediarr.db`, and start Mediarr. Any other result, such as a
+name outside a `.inspect-` folder or a symbolic link, is something else: keep the files.
+
 ## A log that still holds data
 
 A crash or power cut during a write can leave data in `mediarr.db-wal`. SQLite can recover it, but silently drops everything from the first damaged entry, so a result that passes every check may still be missing recent changes. Mediarr therefore never does this at startup. It refuses to start until you decide. See [ADR-003](decisions/ADR-003-crash-recovery.md).
