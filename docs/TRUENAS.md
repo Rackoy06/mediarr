@@ -1,6 +1,7 @@
 # Mediarr on TrueNAS SCALE with Dockge
 
-**Not ready until the image is public, and not yet run on TrueNAS or Dockge.** GitHub runs [the compose file](../deploy/compose.yaml)
+The image is public. On 31 December 2026 the owner opened the status page from it; restart and
+redeploy have not been reported from TrueNAS. GitHub runs [the compose file](../deploy/compose.yaml)
 against each build before naming it.
 
 Add this service to your stack and deploy. There is no token, folder or command to set up.

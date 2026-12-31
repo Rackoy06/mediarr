@@ -282,3 +282,9 @@ The owner asked for Mediarr to start like an ordinary container. A compose argum
 Claude's checks: Windows locked gates, 241 Rust tests (2 ignored); image build, 69 volume checks and 31 container checks in a Debian machine; a first start killed at 104 points, each retried (55 started, 48 refused with no database, 1 known two-name case with [documented recovery](DATABASE.md#a-database-with-two-names)). Full native Linux tests had **one failure**: a 10-second parser timing test on the emulated CPU. Run alone it passed (7.5 s); the code it times did not change. GitHub pulled the private image back and ran the compose file through start, restart, recreate and a missing database.
 
 **To try it** ([full steps](TRUENAS.md)): sign in to the private registry once, download the image, paste the compose file into Dockge with your NAS address, deploy. Check the page, restart, then take the stack down and deploy again. **Keep the volume `mediarr-trial-config`:** removing it destroys the database, and a missing volume is made new without warning. Not yet run on TrueNAS or Dockge.
+
+## 2026-12-31 · Phase 1 · Public image · Opened by the owner
+
+The image is now `ghcr.io/rackoy06/mediarr-server`, set up like the owner's other containers: `PUID`, `PGID`, a config folder and no commands ([ADR-016](decisions/ADR-016-first-start-on-a-new-volume.md), [steps](TRUENAS.md)). `latest` (`sha256:c5a8842f…`) passed GitHub's compose checks and downloads without signing in. The repository and the older package stay private. The owner opened the status page.
+
+GPT accepted it for the status-page trial. Claude's checks: Windows locked gates; focused Linux tests (70), 89 setup checks, image smoke and a crash sweep in a Debian machine. The last **full** Linux run, before the final fix, had **one failure**, the parser timing test on an emulated CPU. Still a status page only: no sign-in from another device and no media features.
