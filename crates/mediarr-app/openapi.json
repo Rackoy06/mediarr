@@ -2173,6 +2173,85 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Error: sign_in_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sessions": {
+      "delete": {
+        "tags": [
+          "crate::http::sign_in"
+        ],
+        "description": "Signs out every browser, remembered ones too.",
+        "operationId": "sign_out_everywhere",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out everywhere; clears the cookie"
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: sign_in_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2900,6 +2979,10 @@
           "password": {
             "type": "string"
           },
+          "remember": {
+            "type": "boolean",
+            "description": "Stay signed in on this browser until signing out, restarts included."
+          },
           "username": {
             "type": "string"
           }
@@ -3137,6 +3220,10 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "Stay signed in on this browser until signing out, restarts included."
           },
           "username": {
             "type": "string"

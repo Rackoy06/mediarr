@@ -11,6 +11,7 @@ Notable changes are recorded here. No version has been released, and the version
 - A page for each film and show: wide picture, TMDB rating, description, cast and recommendations.
 - Releases open in a window over the page, with size, seeds, peers, age and picture quality, sortable.
 - A separate qBittorrent category for films, TV and anime. An earlier single category carries over to all three.
+- "Remember me" keeps a browser signed in across restarts and updates until you sign out; "Sign out everywhere" ends every sign-in.
 - A button to search for a whole season.
 - A new layout with a sidebar, and this week's trending titles before a search.
 - A Download button that sends a torrent to your qBittorrent ([ADR-020](docs/decisions/ADR-020-qbittorrent-handoff.md)). Usenet releases are not offered.

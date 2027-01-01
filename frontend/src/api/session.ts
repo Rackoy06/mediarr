@@ -99,11 +99,12 @@ export async function currentSession(): Promise<Session> {
 export async function signIn(
   username: string,
   password: string,
+  remember: boolean,
 ): Promise<SignInResult> {
   const response = await call("/api/v1/session", {
     method: "POST",
     headers: { ...CHANGE, "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, remember }),
   });
   switch (response?.status) {
     case 200: {
@@ -152,11 +153,12 @@ export type CreateResult =
 export async function createAccount(
   username: string,
   password: string,
+  remember: boolean,
 ): Promise<CreateResult> {
   const response = await call("/api/v1/account", {
     method: "POST",
     headers: { ...CHANGE, "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, remember }),
   });
   switch (response?.status) {
     case 200: {
@@ -189,8 +191,9 @@ export async function createAccount(
   }
 }
 
-export async function signOut(): Promise<SignOutResult> {
-  const response = await call("/api/v1/session", {
+export async function signOut(everywhere = false): Promise<SignOutResult> {
+  const path = everywhere ? "/api/v1/sessions" : "/api/v1/session";
+  const response = await call(path, {
     method: "DELETE",
     headers: CHANGE,
   });

@@ -60,11 +60,11 @@
     }
   }
 
-  async function leave() {
+  async function leave(everywhere = false) {
     if (leaving) return;
     leaving = true;
     problem = "";
-    const result = await signOut();
+    const result = await signOut(everywhere);
     leaving = false;
     if (gone) return;
     if (result === "signed-out") onsignedout("You are signed out.");
@@ -102,6 +102,14 @@
         onclick={() => void leave()}
       >
         {leaving ? "Signing out…" : "Sign out"}
+      </button>
+      <button
+        type="button"
+        class="secondary"
+        aria-disabled={leaving}
+        onclick={() => void leave(true)}
+      >
+        Sign out everywhere
       </button>
     </div>
   </aside>

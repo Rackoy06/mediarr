@@ -443,7 +443,7 @@ async fn every_wrong_credential_gets_the_same_answer_and_nothing_is_echoed() {
 #[tokio::test]
 async fn unreadable_and_oversized_bodies_are_refused_without_counting() {
     let server = server();
-    let extra = r#"{"username":"sam","password":"x","remember":true}"#;
+    let extra = r#"{"username":"sam","password":"x","unknown":true}"#;
     let huge = credentials("sam", &"q".repeat(MAX_BODY));
     for body in ["{", "[]", extra, huge.as_str()] {
         for _ in 0..3 {

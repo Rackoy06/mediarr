@@ -116,6 +116,7 @@ pub(super) fn routes(
             "/api/v1/session",
             get(current).post(sign_in).delete(sign_out),
         )
+        .route("/api/v1/sessions", delete(sign_out_everywhere))
         .route(
             "/api/v1/modules",
             get(move |state, headers| modules(state, headers, offered)),
@@ -265,6 +266,9 @@ fn account(state: &SignIn) -> Json<Account<'_>> {
 struct Credentials {
     username: String,
     password: String,
+    /// Stay signed in on this browser until signing out, restarts included.
+    #[serde(default)]
+    remember: bool,
 }
 
 pub(super) async fn read<T: DeserializeOwned>(body: Body) -> Result<T, ApiError> {
@@ -342,19 +346,21 @@ async fn sign_in(State(state): State<Arc<SignIn>>, request: Request) -> Response
     };
     let username = Zeroizing::new(credentials.username);
     let password = Zeroizing::new(credentials.password);
-    let token = match Arc::clone(&state).sign_in(username, password).await {
+    let signing = Arc::clone(&state).sign_in(username, password, credentials.remember);
+    let token = match signing.await {
         Ok(token) => token,
         Err(refusal) => return refused(refusal),
     };
-    signed_in(&state, &parts.headers, &token)
+    signed_in(&state, &parts.headers, &token).await
 }
 
-fn signed_in(state: &SignIn, headers: &HeaderMap, token: &Token) -> Response {
+async fn signed_in(state: &Arc<SignIn>, headers: &HeaderMap, token: &Token) -> Response {
     // A cookie that came with the request is never taken over, and ends here.
     if let Some(old) = presented(state, headers) {
-        state.sign_out(&old);
+        Arc::clone(state).sign_out(&old).await;
     }
-    let cookie = set_cookie(state, &signin::hex(token), state.lifetime());
+    let age = state.remembered_for(token).unwrap_or(state.lifetime());
+    let cookie = set_cookie(state, &signin::hex(token), age);
     (no_store(), cookie, account(state)).into_response()
 }
 
@@ -364,6 +370,9 @@ fn signed_in(state: &SignIn, headers: &HeaderMap, token: &Token) -> Response {
 struct FirstAccount {
     username: String,
     password: String,
+    /// Stay signed in on this browser until signing out, restarts included.
+    #[serde(default)]
+    remember: bool,
 }
 
 fn setup_refused(refusal: SetupRefusal) -> Response {
@@ -430,8 +439,9 @@ async fn create_account(State(state): State<Arc<SignIn>>, request: Request) -> R
     };
     let username = Zeroizing::new(entered.username);
     let password = Zeroizing::new(entered.password);
-    match Arc::clone(&state).create_first(username, password).await {
-        Ok(token) => signed_in(&state, &parts.headers, &token),
+    let creating = Arc::clone(&state).create_first(username, password, entered.remember);
+    match creating.await {
+        Ok(token) => signed_in(&state, &parts.headers, &token).await,
         Err(refusal) => setup_refused(refusal),
     }
 }
@@ -450,7 +460,14 @@ async fn current(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Respon
         return SETUP_REQUIRED.into_response();
     }
     match session(&state, &headers) {
-        Ok(_) => (no_store(), account(&state)).into_response(),
+        Ok(token) => match state.remembered_for(&token) {
+            // Renewed, so that the browser's own limit does not end it.
+            Some(age) => {
+                let cookie = set_cookie(&state, &signin::hex(&token), age);
+                (no_store(), cookie, account(&state)).into_response()
+            }
+            None => (no_store(), account(&state)).into_response(),
+        },
         Err(error) => error.into_response(),
     }
 }
@@ -464,6 +481,7 @@ async fn current(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Respon
     ),
     responses(
         (status = 204, description = "Signed out; clears the cookie"),
+        (status = 503, description = "Error: sign_in_unavailable", body = ErrorEnvelope),
         (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
         (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
     ),
@@ -471,9 +489,46 @@ async fn current(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Respon
 async fn sign_out(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Response {
     match session(&state, &headers) {
         Ok(token) => {
-            state.sign_out(&token);
-            let cleared = set_cookie(&state, "", 0);
-            (StatusCode::NO_CONTENT, no_store(), cleared).into_response()
+            let done = Arc::clone(&state).sign_out(&token).await;
+            signed_out(&state, done)
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+fn signed_out(state: &SignIn, done: bool) -> Response {
+    if !done {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::SignInUnavailable,
+            "Not signed out: the change could not be saved. See Mediarr's log.",
+        )
+        .into_response();
+    }
+    let cleared = set_cookie(state, "", 0);
+    (StatusCode::NO_CONTENT, no_store(), cleared).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    delete, path = "/api/v1/sessions",
+    description = "Signs out every browser, remembered ones too.",
+    security(("session" = [])),
+    params(
+        ("Origin" = String, Header, description = "Mediarr's own origin"),
+        ("X-Mediarr-Request" = String, Header, description = "1")
+    ),
+    responses(
+        (status = 204, description = "Signed out everywhere; clears the cookie"),
+        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
+        (status = 503, description = "Error: sign_in_unavailable", body = ErrorEnvelope),
+    ),
+))]
+async fn sign_out_everywhere(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Response {
+    match session(&state, &headers) {
+        Ok(_) => {
+            let done = Arc::clone(&state).sign_out_everywhere().await;
+            signed_out(&state, done)
         }
         Err(error) => error.into_response(),
     }

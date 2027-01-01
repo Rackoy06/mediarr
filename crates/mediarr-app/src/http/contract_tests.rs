@@ -174,6 +174,7 @@ impl Modify for Session {
         crate::http::downloads::connect,
         crate::http::downloads::forget,
         crate::http::downloads::recategorise,
+        crate::http::sign_in::sign_out_everywhere,
         crate::http::downloads::grab,
         crate::http::titles::connection,
         crate::http::titles::connect,

@@ -127,3 +127,17 @@ h2[tabindex="-1"]:focus {
 a {
   color: var(--accent);
 }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 400;
+}
+
+.check input {
+  width: 1.15rem;
+  min-height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+}

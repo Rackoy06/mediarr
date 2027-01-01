@@ -13,6 +13,7 @@
 
   let username = $state("");
   let password = $state("");
+  let remember = $state(false);
   let repeated = $state("");
   let problem = $state("");
   let busy = $state(false);
@@ -53,7 +54,7 @@
     }
     busy = true;
     problem = "";
-    const result = await createAccount(username, password);
+    const result = await createAccount(username, password, remember);
     busy = false;
     if (result.kind === "signed-in") {
       username = password = repeated = "";
@@ -115,6 +116,10 @@
     readonly={busy}
     bind:value={repeated}
   />
+  <label class="check">
+    <input type="checkbox" bind:checked={remember} />
+    Remember me on this browser until I sign out
+  </label>
   <div role="alert">
     {#if problem}
       <p class="problem">{problem}</p>

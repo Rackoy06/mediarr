@@ -16,6 +16,7 @@
 
   let username = $state("");
   let password = $state("");
+  let remember = $state(false);
   let problem = $state("");
   let busy = $state(false);
   let heading: HTMLHeadingElement;
@@ -48,7 +49,7 @@
     problem = "";
     const entered = password;
     password = "";
-    const result = await signIn(username, entered);
+    const result = await signIn(username, entered, remember);
     busy = false;
     if (result.kind === "signed-in") {
       username = "";
@@ -103,6 +104,10 @@
     bind:this={passwordField}
     bind:value={password}
   />
+  <label class="check">
+    <input type="checkbox" bind:checked={remember} />
+    Remember me on this browser until I sign out
+  </label>
   <div role="alert">
     {#if problem}
       <p class="problem" id="problem">{problem}</p>

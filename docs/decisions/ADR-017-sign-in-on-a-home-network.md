@@ -59,3 +59,16 @@ This replaces, for this mode only, the loopback and `Secure` cookie limits of
 [ADR-007](ADR-007-sign-in.md) and the HTTPS proxy proposed in
 [ADR-015](ADR-015-sign-in-from-another-device.md). The development sign-in is unchanged, and
 the test search stays with it.
+
+## Remember me (1 January 2027)
+
+The owner asked for a sign-in that lasts "until the user logs out by choice", restarts
+included. It is a box that is off by default. Ticked, the SHA-256 of the session token and of
+the password hash are written to `sessions.json`, private to its owner; the session has no
+expiry on the server, and the cookie asks for the 400 days browsers allow, renewed on each
+visit. Sign out, "Sign out everywhere" and `admin reset-password` end it. A sign-out that
+cannot be written fails and says so. Unticked sessions are as before.
+
+GPT advised a 30-day absolute expiry instead, following OWASP's guidance on session
+expiry. The owner's instruction is kept. The cost: over plain HTTP, a cookie copied from
+the network works until one of those three.

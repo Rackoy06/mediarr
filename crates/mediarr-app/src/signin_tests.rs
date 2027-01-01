@@ -14,12 +14,12 @@ fn a_session_ends_when_idle_or_too_old_on_either_clock() {
     let start = Now::read();
     let token = [1; 32];
     let mut sessions = Sessions::default();
-    sessions.insert(token, start);
+    sessions.insert(token, start, false);
     assert!(sessions.touch(&token, after(start, IDLE.as_secs() - 1)));
     assert!(!sessions.touch(&token, after(start, 2 * IDLE.as_secs())));
 
     // Kept in use, it still ends after its lifetime.
-    sessions.insert(token, start);
+    sessions.insert(token, start, false);
     let mut at = 0;
     while at + 600 < LIFETIME.as_secs() {
         at += 600;
@@ -38,10 +38,10 @@ fn a_session_ends_when_idle_or_too_old_on_either_clock() {
             ..start
         },
     ] {
-        sessions.insert(token, start);
+        sessions.insert(token, start, false);
         assert!(!sessions.touch(&token, now));
     }
-    sessions.insert(token, start);
+    sessions.insert(token, start, false);
     let set_back = Now {
         wall: start.wall - LIFETIME,
         ..after(start, 1)
@@ -54,7 +54,7 @@ fn a_ninth_session_ends_the_oldest_and_others_are_unaffected() {
     let start = Now::read();
     let mut sessions = Sessions::default();
     for number in 0..=8u8 {
-        sessions.insert([number; 32], after(start, number.into()));
+        sessions.insert([number; 32], after(start, number.into()), false);
     }
     let now = after(start, 9);
     assert_eq!(sessions.0.len(), MAX_SESSIONS);
@@ -120,13 +120,13 @@ fn a_network_session_outlasts_a_week_of_use_but_not_a_week_unused() {
     let start = Now::read();
     let token = [1; 32];
     let mut sessions = Sessions(Vec::new(), LAN);
-    sessions.insert(token, start);
+    sessions.insert(token, start, false);
     let day = 24 * 60 * 60;
     for days in [6, 12, 18, 24, 29] {
         assert!(sessions.touch(&token, after(start, days * day)), "{days}");
     }
     assert!(!sessions.touch(&token, after(start, 30 * day)));
-    sessions.insert(token, start);
+    sessions.insert(token, start, false);
     assert!(!sessions.touch(&token, after(start, 7 * day)));
 }
 
@@ -163,7 +163,7 @@ async fn a_verified_attempt_keeps_others_out_until_its_session_is_issued() {
     std::fs::set_permissions(&list, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     let state = Arc::new(SignIn::new(&store, directory.path(), 8967).unwrap());
     let entry = |text: &str| Zeroizing::new(text.to_owned());
-    let attempt = |password: &str| Arc::clone(&state).sign_in(entry("sam"), entry(password));
+    let attempt = |password: &str| Arc::clone(&state).sign_in(entry("sam"), entry(password), false);
 
     let permit = Arc::clone(&state)
         .check(entry("sam"), entry(PASSWORD))
@@ -175,11 +175,61 @@ async fn a_verified_attempt_keeps_others_out_until_its_session_is_issued() {
         Err(Refusal::Busy)
     );
     assert_eq!(locked(&state.throttle).failures, 1);
-    state.issue(permit).unwrap();
+    let _ = state.issue(permit, false).unwrap();
     assert_eq!(locked(&state.throttle).failures, 0);
     assert_eq!(
         attempt("walnut-ferry-canary-4826").await,
         Err(Refusal::Invalid)
     );
     assert_eq!(locked(&state.throttle).failures, 1);
+}
+
+#[tokio::test]
+async fn a_remembered_session_outlasts_a_restart_until_signed_out_or_a_new_password() {
+    let directory = tempfile::tempdir().unwrap();
+    let account = || Account {
+        username: "sam".to_owned(),
+        hash: "first-hash".to_owned(),
+    };
+    let build = |account: Account| {
+        let lan = Address::Lan(Allowed::new("").unwrap());
+        Arc::new(SignIn::build(directory.path(), Some(account), None, lan, LAN).unwrap())
+    };
+    let state = build(account());
+    let permit = || Arc::clone(&state.verifier).try_acquire_owned().unwrap();
+    let kept = Arc::clone(&state).start(permit(), true).await.unwrap();
+    let passing = Arc::clone(&state).start(permit(), false).await.unwrap();
+    assert!(state.remembered_for(&kept).is_some());
+    assert!(state.remembered_for(&passing).is_none());
+    let written = std::fs::read_to_string(directory.path().join(REMEMBERED)).unwrap();
+    assert!(!written.contains(&hex(&kept)));
+    // Neither time nor newer sessions end it.
+    for session in &mut locked(&state.sessions).0 {
+        session.used.wall -= LAN_LIFETIME;
+        session.created.wall -= LAN_LIFETIME;
+    }
+    for _ in 0..MAX_SESSIONS {
+        Arc::clone(&state).start(permit(), false).await.unwrap();
+    }
+    assert!(state.authenticated(&kept));
+
+    let restarted = build(account());
+    assert!(restarted.authenticated(&kept));
+    assert!(!restarted.authenticated(&passing));
+    let renewed = Account {
+        username: "sam".to_owned(),
+        hash: "second-hash".to_owned(),
+    };
+    assert!(!build(renewed).authenticated(&kept));
+    assert!(Arc::clone(&restarted).sign_out(&kept).await);
+    assert!(!build(account()).authenticated(&kept));
+
+    let again = build(account());
+    let permit = Arc::clone(&again.verifier).try_acquire_owned().unwrap();
+    let other = Arc::clone(&again).start(permit, true).await.unwrap();
+    assert!(Arc::clone(&again).sign_out_everywhere().await);
+    assert!(!again.authenticated(&other));
+    assert!(!build(account()).authenticated(&other));
+    std::fs::write(directory.path().join(REMEMBERED), "not sessions").unwrap();
+    assert!(!build(account()).authenticated(&other));
 }

@@ -1,8 +1,10 @@
 //! Sign-in, switched on either for a home network (ADR-017) or for local development
 //! (ADR-007). Neither makes a claim to conform to NIST SP 800-63B.
 //!
-//! Sessions and the failure count live in memory. The one write here is the first account
-//! of a home network installation, made by whoever opens the page first.
+//! Sessions and the failure count live in memory. A session the person asked to be
+//! remembered is also written to [`REMEMBERED`], as a digest of its token, so that it
+//! outlasts a restart; it ends only when they sign out or the password changes. The
+//! other write here is the first account of a home network installation.
 
 use std::{
     fmt,
@@ -15,6 +17,8 @@ use std::{
 };
 
 use ctutils::CtEq;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
@@ -22,6 +26,7 @@ use crate::{
     accounts::{self, Rejected},
     blocklist::{self, BlocklistError, Coverage},
     hosts::{self, Allowed},
+    secretfile::{self, Failed},
     storage::{ChangeError, CreateError, StorageError, Store},
 };
 
@@ -73,6 +78,49 @@ impl Default for Policy {
 
 pub type Token = [u8; 32];
 
+pub const REMEMBERED: &str = "sessions.json";
+const REMEMBERED_TEMPORARY: &str = "sessions.json.tmp";
+/// How long a browser is asked to keep a remembered cookie: as long as browsers allow.
+/// It is renewed each time the page is opened.
+const REMEMBERED_COOKIE: u64 = 400 * 24 * 60 * 60;
+
+/// What is written down: neither entry can be used to sign in.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Remembered {
+    sessions: Vec<Kept>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    token: String,
+    /// Of the password hash, so that a new password voids the session.
+    account: String,
+}
+
+/// What a write of [`REMEMBERED`] is to leave out and then forget.
+#[derive(Clone, Copy)]
+enum Leave {
+    Nothing,
+    One(Token),
+    All,
+}
+
+impl Leave {
+    fn out(self, digest: &Token) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::One(one) => one == *digest,
+            Self::All => true,
+        }
+    }
+}
+
+fn digest(bytes: &[u8]) -> Token {
+    Sha256::digest(bytes).into()
+}
+
 /// Both clocks: the monotonic one may stop during sleep, and the wall clock can be set.
 #[derive(Debug, Clone, Copy)]
 pub struct Now {
@@ -98,14 +146,17 @@ impl Now {
 }
 
 struct Session {
+    /// The digest of the token, which is all that is held of it.
     token: Token,
     created: Now,
     used: Now,
+    /// Asked to be remembered: it does not run out.
+    kept: bool,
 }
 
 impl Session {
     fn live(&self, now: Now, policy: Policy) -> bool {
-        now.since(self.used) < policy.idle && now.since(self.created) < policy.lifetime
+        self.kept || now.since(self.used) < policy.idle && now.since(self.created) < policy.lifetime
     }
 }
 
@@ -114,26 +165,33 @@ impl Session {
 struct Sessions(Vec<Session>, Policy);
 
 impl Sessions {
-    fn insert(&mut self, token: Token, now: Now) {
+    /// Whether a remembered one had to make room.
+    fn insert(&mut self, token: Token, now: Now, kept: bool) -> bool {
         let policy = self.1;
         self.0.retain(|session| session.live(now, policy));
+        let mut dropped = false;
         if self.0.len() >= MAX_SESSIONS {
-            self.0.remove(0);
+            // A remembered one goes only when all are.
+            let oldest = self.0.iter().position(|session| !session.kept);
+            dropped = self.0.remove(oldest.unwrap_or(0)).kept;
         }
         self.0.push(Session {
-            token,
+            token: digest(&token),
             created: now,
             used: now,
+            kept,
         });
+        dropped
     }
 
     /// Whether the token is a live session, which then counts as used.
     fn touch(&mut self, token: &Token, now: Now) -> bool {
         let policy = self.1;
         self.0.retain(|session| session.live(now, policy));
+        let token = digest(token);
         let mut found = false;
         for session in &mut self.0 {
-            if session.token.ct_eq(token).to_bool() {
+            if session.token.ct_eq(&token).to_bool() {
                 session.used = now;
                 found = true;
             }
@@ -142,8 +200,16 @@ impl Sessions {
     }
 
     fn remove(&mut self, token: &Token) {
+        let token = digest(token);
         self.0
-            .retain(|session| !session.token.ct_eq(token).to_bool());
+            .retain(|session| !session.token.ct_eq(&token).to_bool());
+    }
+
+    fn kept(&self, token: &Token) -> bool {
+        let token = digest(token);
+        self.0
+            .iter()
+            .any(|session| session.kept && session.token.ct_eq(&token).to_bool())
     }
 }
 
@@ -294,6 +360,8 @@ pub struct SignIn {
     address: Address,
     policy: Policy,
     sessions: Mutex<Sessions>,
+    /// One writer of [`REMEMBERED`] at a time, each writing what is then current.
+    writing: Mutex<()>,
     throttle: Mutex<Throttle>,
     /// One verification at a time: each takes 19 MiB and a processor.
     verifier: Arc<Semaphore>,
@@ -317,6 +385,33 @@ fn stored_account(store: &Store) -> Result<Account, SetupError> {
         return Err(SetupError::UnacceptedHash);
     }
     Ok(Account { username, hash })
+}
+
+/// The sessions written down for this account. An unreadable file signs nobody in.
+fn remembered(directory: &Path, account: &Account) -> Vec<Session> {
+    let stored = match secretfile::load::<Remembered>(&directory.join(REMEMBERED)) {
+        Ok(Some(stored)) => stored,
+        Ok(None) => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(%error, "{REMEMBERED} was not read; sign in again");
+            return Vec::new();
+        }
+    };
+    let account = hex(&digest(account.hash.as_bytes()));
+    let now = Now::read();
+    stored
+        .sessions
+        .into_iter()
+        .filter(|kept| kept.account == account)
+        .filter_map(|kept| from_hex(&kept.token))
+        .take(MAX_SESSIONS)
+        .map(|token| Session {
+            token,
+            created: now,
+            used: now,
+            kept: true,
+        })
+        .collect()
 }
 
 /// Nothing matches an empty password, so this only checks the file.
@@ -377,6 +472,10 @@ impl SignIn {
     ) -> Result<Self, SetupError> {
         let unused = random().ok_or(SetupError::Random)?;
         let dummy = accounts::hash(&hex(&unused)).map_err(|_| SetupError::Random)?;
+        let mut sessions = Sessions(Vec::new(), policy);
+        if let Some(account) = &account {
+            sessions.0 = remembered(directory, account);
+        }
         Ok(Self {
             directory: directory.to_owned(),
             account: account.map_or_else(OnceLock::new, OnceLock::from),
@@ -384,7 +483,8 @@ impl SignIn {
             dummy,
             address,
             policy,
-            sessions: Mutex::new(Sessions(Vec::new(), policy)),
+            sessions: Mutex::new(sessions),
+            writing: Mutex::default(),
             throttle: Mutex::new(Throttle {
                 policy,
                 ..Throttle::default()
@@ -451,6 +551,7 @@ impl SignIn {
         self: Arc<Self>,
         name: Zeroizing<String>,
         password: Zeroizing<String>,
+        remember: bool,
     ) -> Result<Token, SetupRefusal> {
         // Shared with sign-in: one hash at a time, and one creation.
         let permit = Arc::clone(&self.verifier)
@@ -462,7 +563,9 @@ impl SignIn {
         })
         .await
         .unwrap_or(Err(SetupRefusal::Unavailable))?;
-        self.issue(permit).map_err(|_| SetupRefusal::Unavailable)
+        self.start(permit, remember)
+            .await
+            .map_err(|_| SetupRefusal::Unavailable)
     }
 
     /// Slow: run off the async threads, holding the permit.
@@ -514,9 +617,59 @@ impl SignIn {
         self: Arc<Self>,
         name: Zeroizing<String>,
         password: Zeroizing<String>,
+        remember: bool,
     ) -> Result<Token, Refusal> {
         let permit = Arc::clone(&self).check(name, password).await?;
-        self.issue(permit)
+        self.start(permit, remember).await
+    }
+
+    async fn start(
+        self: Arc<Self>,
+        permit: OwnedSemaphorePermit,
+        remember: bool,
+    ) -> Result<Token, Refusal> {
+        let (token, dropped) = self.issue(permit, remember)?;
+        // The session stands either way; only outlasting a restart is lost.
+        if (remember || dropped) && !self.persist(Leave::Nothing).await {
+            tracing::warn!("signed in, but it will not be remembered after a restart");
+        }
+        Ok(token)
+    }
+
+    /// Writes down the remembered sessions, without those being signed out, and forgets
+    /// those only once that is done. False, and nothing forgotten, where it could not be.
+    async fn persist(self: Arc<Self>, leave: Leave) -> bool {
+        tokio::task::spawn_blocking(move || {
+            let _writing = locked(&self.writing);
+            let Some(account) = self.account.get() else {
+                return false;
+            };
+            let account = hex(&digest(account.hash.as_bytes()));
+            let sessions = locked(&self.sessions)
+                .0
+                .iter()
+                .filter(|session| session.kept && !leave.out(&session.token))
+                .map(|session| Kept {
+                    token: hex(&session.token),
+                    account: account.clone(),
+                })
+                .collect();
+            let stored = Remembered { sessions };
+            match secretfile::save(&self.directory, REMEMBERED, REMEMBERED_TEMPORARY, &stored) {
+                Ok(()) => {
+                    locked(&self.sessions)
+                        .0
+                        .retain(|session| !leave.out(&session.token));
+                    true
+                }
+                Err(Failed::Unchanged(error) | Failed::Unsure(error)) => {
+                    tracing::error!(%error, "the remembered sign-ins were not saved");
+                    false
+                }
+            }
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Admits one attempt and verifies it. Success hands back the permit, so that no
@@ -543,14 +696,18 @@ impl SignIn {
         .unwrap_or(Err(Refusal::Unavailable))
     }
 
-    fn issue(&self, permit: OwnedSemaphorePermit) -> Result<Token, Refusal> {
+    fn issue(
+        &self,
+        permit: OwnedSemaphorePermit,
+        remember: bool,
+    ) -> Result<(Token, bool), Refusal> {
         let token = random().ok_or(Refusal::Unavailable)?;
-        locked(&self.sessions).insert(token, Now::read());
+        let dropped = locked(&self.sessions).insert(token, Now::read(), remember);
         // Only an issued session clears the count.
         locked(&self.throttle).clear();
         drop(permit);
         tracing::info!("signed in");
-        Ok(token)
+        Ok((token, dropped))
     }
 
     /// Slow: run off the async threads. Every attempt does the same work, whether or not
@@ -608,9 +765,36 @@ impl SignIn {
         throttle.blocked_until = Some(Instant::now() + delay);
     }
 
-    pub fn sign_out(&self, token: &Token) {
-        locked(&self.sessions).remove(token);
-        tracing::info!("signed out");
+    /// False where a remembered session could not be struck from the file. It then stays
+    /// signed in, so that it can be tried again.
+    pub async fn sign_out(self: Arc<Self>, token: &Token) -> bool {
+        let kept = locked(&self.sessions).kept(token);
+        let done = if kept {
+            self.persist(Leave::One(digest(token))).await
+        } else {
+            locked(&self.sessions).remove(token);
+            true
+        };
+        if done {
+            tracing::info!("signed out");
+        }
+        done
+    }
+
+    /// Ends every session, on every browser.
+    pub async fn sign_out_everywhere(self: Arc<Self>) -> bool {
+        let done = self.persist(Leave::All).await;
+        if done {
+            tracing::info!("signed out everywhere");
+        }
+        done
+    }
+
+    /// Seconds to keep this session's cookie, where it was asked to be remembered.
+    pub fn remembered_for(&self, token: &Token) -> Option<u64> {
+        locked(&self.sessions)
+            .kept(token)
+            .then_some(REMEMBERED_COOKIE)
     }
 }
 

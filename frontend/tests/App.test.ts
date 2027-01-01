@@ -221,7 +221,7 @@ describe("signing in", () => {
       "Content-Type": "application/json",
     });
     expect(init?.body).toBe(
-      '{"username":"sam","password":"zebra-quilt-canary-7391"}',
+      '{"username":"sam","password":"zebra-quilt-canary-7391","remember":false}',
     );
     respond(Response.json({ username: "sam", role: "admin" }));
     await shows("Signed in as sam");
@@ -882,6 +882,7 @@ describe("on a home network", () => {
     expect(JSON.parse(sent?.[1]?.body as string)).toEqual({
       username: "sam",
       password: PASSWORD,
+      remember: false,
     });
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
