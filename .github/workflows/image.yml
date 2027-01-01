@@ -40,7 +40,7 @@ jobs:
       - name: Test the permission repair on Linux, not as root
         run: |
           docker build --target build --tag mediarr-build .
-          out=$(docker run --rm --user 1000:1000 -e CARGO_TARGET_DIR=/tmp/target mediarr-build \
+          out=$(docker run --rm --user 1000:1000 -e CARGO_TARGET_DIR=/tmp/target -e CARGO_HOME=/tmp/cargo mediarr-build \
             cargo test --release --locked --package mediarr-app repair_)
           echo "$out"
           grep -q 'test result: ok. 4 passed' <<<"$out"
