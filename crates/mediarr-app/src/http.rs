@@ -58,12 +58,14 @@ enum ErrorCode {
     CheckRunning,
     NoSuchCheck,
     CheckUnavailable,
-    ProwlarrNotSet,
-    ProwlarrAddress,
-    ProwlarrUnreachable,
-    ProwlarrRefused,
-    ProwlarrFailed,
-    ProwlarrNotStored,
+    IndexerNone,
+    IndexerNotFound,
+    IndexerAddress,
+    IndexerUnreachable,
+    IndexerRefused,
+    IndexerFailed,
+    IndexerNotStored,
+    IndexerUnreadable,
     SearchBusy,
     SearchWaiting,
     SearchUnreachable,
@@ -113,7 +115,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-mod prowlarr;
+mod indexers;
 mod search;
 mod sign_in;
 

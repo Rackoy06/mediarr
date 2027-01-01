@@ -35,9 +35,13 @@ install that has the sign-in line but never had an account made. After that, sig
 your name and password. If a new installation already asks you to sign in, someone else got
 there first: run `docker compose run --rm mediarr admin reset-password` with Mediarr stopped.
 
-**Search.** Once signed in, enter your Prowlarr address and its API key (Prowlarr, Settings,
-General). With both in the same `arr` network the address is `http://prowlarr:9696`; otherwise
-use `http://your-nas-ip:9696`. Searching downloads nothing.
+**Search.** Once signed in, press **Add an indexer** and enter its name, its Torznab or
+Newznab address and its API key, all shown by the indexer. Then search. Nothing is downloaded.
+Indexers without such an address, including most public torrent sites, are not supported yet.
+Mediarr connects to each one directly, not through a VPN or proxy set up for other apps, so add
+only indexers you are happy to reach that way. Nothing is moved over from Prowlarr. If you tried
+the short-lived Prowlarr connection, `prowlarr.json` in the Mediarr folder still holds that key;
+Mediarr no longer reads it, and you can delete it.
 
 **Home network only.** The page is not encrypted, so someone on the same network could read
 your password: use one you use nowhere else, and do not forward the port on your router

@@ -26,6 +26,8 @@ const MAX_TITLE: usize = 512;
 const MAX_NAME: usize = 100;
 const MAX_IDENTIFIER: usize = 1024;
 const EXTENSIONS: &str = "http://torznab.com/schemas/2015/feed";
+/// Usenet indexers say the same things under this name.
+const NEWZNAB: &str = "http://www.newznab.com/DTD/2010/feeds/attributes/";
 
 /// Why a reply was not used. Holds nothing from the reply except an error's number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,9 +198,9 @@ fn release(item: Node<'_, '_>) -> Result<Option<Release>, ParseError> {
         leechers: None,
         peers: None,
     };
-    let extensions = item
-        .children()
-        .filter(|node| node.has_tag_name((EXTENSIONS, "attr")));
+    let extensions = item.children().filter(|node| {
+        node.has_tag_name((EXTENSIONS, "attr")) || node.has_tag_name((NEWZNAB, "attr"))
+    });
     for (index, node) in extensions.enumerate() {
         if index == MAX_EXTENSIONS {
             return Err(ParseError::TooComplex);
@@ -223,6 +225,17 @@ fn release(item: Node<'_, '_>) -> Result<Option<Release>, ParseError> {
             _ => {}
         }
     }
+    // The feed's own size, where no attribute gave one.
+    release.size = release.size.or_else(|| {
+        child(item, "size")
+            .and_then(|node| number(text(node).trim()))
+            .or_else(|| {
+                child(item, "enclosure")
+                    .and_then(|node| node.attribute("length"))
+                    .and_then(number)
+                    .filter(|&length| length > 0)
+            })
+    });
     let title = child(item, "title").and_then(|node| shown(&text(node), MAX_TITLE));
     Ok(title.map(|title| Release { title, ..release }))
 }

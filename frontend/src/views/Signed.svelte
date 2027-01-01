@@ -6,7 +6,7 @@
     type Module,
     type SetupModule,
   } from "../api/session";
-  import Prowlarr from "./Prowlarr.svelte";
+  import Indexers from "./Indexers.svelte";
   import Search from "./Search.svelte";
   import Setup from "./Setup.svelte";
   import System from "./System.svelte";
@@ -86,7 +86,7 @@
   <Search {leaving} {onsignedout} />
 {/if}
 
-<Prowlarr {leaving} {onsignedout} />
+<Indexers {leaving} {onsignedout} />
 
 <Setup {leaving} {onsignedout} onloaded={found} />
 

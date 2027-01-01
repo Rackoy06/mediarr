@@ -18,7 +18,7 @@ const SOURCES: [&str; 4] = [
     include_str!("../http.rs"),
     include_str!("sign_in.rs"),
     include_str!("search.rs"),
-    include_str!("prowlarr.rs"),
+    include_str!("indexers.rs"),
 ];
 const CHECK_PATH: &str = "/api/v1/diagnostics/database-check";
 
@@ -168,10 +168,12 @@ impl Modify for Session {
         start_check,
         cancel_check,
         crate::http::search::search,
-        crate::http::prowlarr::connection,
-        crate::http::prowlarr::connect,
-        crate::http::prowlarr::forget,
-        crate::http::prowlarr::search,
+        crate::http::indexers::list,
+        crate::http::indexers::add,
+        crate::http::indexers::change,
+        crate::http::indexers::remove,
+        crate::http::indexers::test,
+        crate::http::indexers::search,
     ),
     modifiers(&Session),
 )]

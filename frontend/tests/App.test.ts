@@ -71,7 +71,7 @@ beforeEach(() => {
   at("http://mediarr.localhost:8967/");
   replies = {
     "GET /api/v1/setup": [overview("defaults")],
-    "GET /api/v1/prowlarr": [json(200, { url: null })],
+    "GET /api/v1/sources": [json(200, { indexers: [] })],
     "GET /api/v1/system": [details(5)],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
@@ -892,9 +892,14 @@ describe("on a home network", () => {
   });
 });
 
-describe("Prowlarr", () => {
+describe("indexers", () => {
   const KEY = "0123456789abcdef";
-  const URL_ = "http://prowlarr:9696";
+  const mine = {
+    id: 1,
+    name: "Mine",
+    url: "https://indexer.example",
+    enabled: true,
+  };
 
   beforeEach(() => (replies["GET /api/v1/session"] = [account]));
 
@@ -909,28 +914,32 @@ describe("Prowlarr", () => {
       ([path, init]) => `${init?.method ?? "GET"} ${String(path)}` === key,
     )?.[1]?.body;
 
-  it("connects, keeping no copy of the key", async () => {
-    replies["POST /api/v1/prowlarr"] = [
-      json(502, { error: { code: "prowlarr_refused", message: "Wrong key." } }),
-      json(200, { url: URL_, version: "2" }),
+  it("adds one, keeping no copy of its key", async () => {
+    replies["POST /api/v1/sources"] = [
+      json(502, { error: { code: "indexer_refused", message: "Wrong key." } }),
+      json(200, { indexers: [mine] }),
     ];
     render(App);
-    await waitFor(() => screen.getByLabelText("API key"));
+    await waitFor(() => screen.getByText("Add an indexer"));
+    await fireEvent.click(screen.getByText("Add an indexer"));
+    await type("Name", "Mine");
+    await type("Address", mine.url);
     await type("API key", KEY);
     await send("API key");
     await waitFor(() => screen.getByText("Wrong key."));
     await send("API key");
     await waitFor(() => screen.getByLabelText("Film or show"));
-    expect(JSON.parse(sent("POST /api/v1/prowlarr") as string)).toEqual({
-      url: URL_,
+    expect(JSON.parse(sent("POST /api/v1/sources") as string)).toEqual({
+      name: "Mine",
+      url: mine.url,
       api_key: KEY,
     });
     expect(document.body.innerHTML).not.toContain(KEY);
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
 
-  it("searches and shows what was found as text", async () => {
-    replies["GET /api/v1/prowlarr"] = [json(200, { url: URL_ })];
+  it("searches, showing results and failures as text", async () => {
+    replies["GET /api/v1/sources"] = [json(200, { indexers: [mine] })];
     replies["POST /api/v1/search"] = [
       json(200, {
         releases: [
@@ -942,6 +951,7 @@ describe("Prowlarr", () => {
             age_days: 3,
           },
         ],
+        failed: [{ indexer: "Other", message: "the indexer took too long" }],
       }),
     ];
     render(App);
@@ -951,6 +961,7 @@ describe("Prowlarr", () => {
     await waitFor(() => screen.getByText("1 result."));
     screen.getByText("<img src=x>");
     screen.getByText("Mine · 2.0 GiB · 7 seeders · 3 days old");
+    screen.getByText("Other: the indexer took too long");
     expect(document.querySelector("img")).toBeNull();
   });
 });
