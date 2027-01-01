@@ -13,3 +13,9 @@ this folder, copied from the sources used for this build:
 
 The base image is Google's distroless `cc-debian13`; its Debian packages keep their notices
 in `/usr/share/doc`.
+
+## TMDB
+
+Titles and posters come from TMDB. This product uses the TMDB API but is not endorsed or certified
+by TMDB. The TMDB logo in the interface is TMDB's trademark, shown for that attribution only; it is
+not covered by Mediarr's licence.

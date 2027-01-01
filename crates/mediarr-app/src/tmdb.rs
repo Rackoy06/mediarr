@@ -8,6 +8,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -32,6 +33,8 @@ const MAX_NAME: usize = 300;
 const MAX_OVERVIEW: usize = 2000;
 /// Posters fetched at once.
 const AT_ONCE: usize = 4;
+/// How long a poster waits its turn before the page shows none.
+const POSTER_WAIT: Duration = Duration::from_secs(10);
 const ANIMATION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +294,10 @@ impl Tmdb {
         if !is_poster(file) {
             return Err(Error::Outbound(outbound::Error::Address));
         }
-        let _slot = self.poster_slots.acquire().await.map_err(|_| Error::Busy)?;
+        let _slot = tokio::time::timeout(POSTER_WAIT, self.poster_slots.acquire())
+            .await
+            .map_err(|_| Error::Busy)?
+            .map_err(|_| Error::Busy)?;
         let client = self.client().await?;
         let target = format!("{POSTER_PATH}{file}");
         // Holding a slot, one of the endpoints is free.

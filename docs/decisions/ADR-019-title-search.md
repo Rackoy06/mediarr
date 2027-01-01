@@ -20,14 +20,17 @@ reply's first bytes must be those of a JPEG or PNG. A browser may keep one for a
 keeps none. The browser therefore contacts nobody but Mediarr, and the content policy is
 unchanged.
 
-The TMDB notice is shown under the titles. Setup is for non-commercial use under TMDB's terms
+TMDB's logo and notice are shown under the titles. The logo (`frontend/src/assets/tmdb-logo.svg`,
+"Primary short (blue)", SHA-256 `ea66f5cb3bf6ecf099ddcce41b374103d11ecad1b27615019359e06e20a8f767`)
+is TMDB's trademark, used only for that attribution and not covered by Mediarr's licence. TMDB's
+logo page (<https://www.themoviedb.org/about/logos-attribution>) refuses automated downloads, so
+the file is an unchanged copy from <https://github.com/movena-app/movena>, whose `docs/ASSETS.md`
+records that source and digest. Setup is for non-commercial use under TMDB's terms
 (<https://developer.themoviedb.org/docs/faq>,
 <https://developer.themoviedb.org/docs/image-basics>).
 
 ## Not done
 
-- TMDB's approved logo: their logo page refuses automated downloads, so only the notice is
-  shown for now.
 - Anime numbering and alternative names: an episode search uses `SxxEyy` with TMDB's name as a
   starting point.
 - The real TMDB host cannot be replaced in a built image, so the container checks do not

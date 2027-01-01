@@ -14,6 +14,7 @@
     type Season,
     type Title,
   } from "../api/titles";
+  import tmdbLogo from "../assets/tmdb-logo.svg?no-inline";
   import Releases from "./Releases.svelte";
 
   interface Props {
@@ -36,6 +37,11 @@
   /** What the indexers are asked for; the reader may change it. */
   let wanted = $state("");
   let releases = $state<Release[] | null>(null);
+  /** Posters that did not arrive, shown as none. */
+  let missing = $state<string[]>([]);
+
+  const shown = (poster: string | null) =>
+    poster !== null && !missing.includes(poster);
   let status = $state("");
   let problem = $state("");
   let busy = $state(false);
@@ -230,7 +236,7 @@
       Back to results
     </button>
     <article>
-      {#if chosen.poster}
+      {#if chosen.poster && shown(chosen.poster)}
         <img src={posterUrl(chosen.poster)} alt="" />
       {/if}
       <div>
@@ -311,8 +317,13 @@
       {#each titles as title (`${title.kind}-${title.id}`)}
         <li>
           <button type="button" onclick={() => void choose(title)}>
-            {#if title.poster}
-              <img src={posterUrl(title.poster)} alt="" loading="lazy" />
+            {#if title.poster && shown(title.poster)}
+              <img
+                src={posterUrl(title.poster)}
+                alt=""
+                loading="lazy"
+                onerror={() => missing.push(title.poster ?? "")}
+              />
             {:else}
               <span class="blank" aria-hidden="true">No poster</span>
             {/if}
@@ -326,6 +337,7 @@
 
   {#if configured}
     <footer>
+      <img class="tmdb" src={tmdbLogo} alt="TMDB" />
       <p>
         This product uses the TMDB API but is not endorsed or certified by TMDB.
       </p>
@@ -455,6 +467,12 @@
   footer {
     margin-top: 2rem;
     font-size: 0.85rem;
+  }
+
+  .tmdb {
+    display: block;
+    width: 5rem;
+    margin-bottom: 0.5rem;
   }
 
   footer button {

@@ -132,6 +132,15 @@ async fn seasons_and_the_episodes_of_one_are_listed() {
     assert!(sent[2].starts_with("GET /3/tv/7/season/1 HTTP/1.1\r\n"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_poster_does_not_wait_its_turn_for_ever() {
+    let directory = tempfile::tempdir().unwrap();
+    let tmdb = Tmdb::new(directory.path());
+    *locked(&tmdb.current) = Some(Arc::new(tmdb.endpoint(token()).unwrap()));
+    let _all = tmdb.poster_slots.acquire_many(4).await.unwrap();
+    assert_eq!(tmdb.poster("abc.jpg").await.err(), Some(Error::Busy));
+}
+
 #[test]
 fn only_a_plain_picture_name_and_a_real_picture_pass() {
     assert!(is_poster("abc123.jpg"));
