@@ -109,13 +109,18 @@ pub fn bind_from_env() -> Result<SocketAddr, ConfigError> {
     }
 }
 
-/// The names for a home network sign-in, if it is switched on. Without the variable the
-/// server only reports its status, so that an upgrade alone adds nothing to a network.
-pub fn network_sign_in() -> Result<Option<Allowed>, ConfigError> {
+/// The names for a home network sign-in, if it is switched on: by `lan`, or by default in
+/// the container image (ADR-017). `off` leaves only the status page.
+pub fn network_sign_in(by_default: bool) -> Result<Option<Allowed>, ConfigError> {
     let value = env::var_os(SIGN_IN_VAR);
-    match value.as_ref().map(|value| value.to_str()) {
-        None | Some(Some("" | "off")) => Ok(None),
-        Some(Some("lan")) => {
+    let chosen = match value.as_ref().map(|value| value.to_str()) {
+        None | Some(Some("")) if by_default => Some("lan"),
+        None => Some("off"),
+        Some(value) => value,
+    };
+    match chosen {
+        Some("" | "off") => Ok(None),
+        Some("lan") => {
             let names = env::var_os(ALLOWED_HOSTS_VAR).unwrap_or_default();
             names
                 .to_str()
@@ -123,7 +128,7 @@ pub fn network_sign_in() -> Result<Option<Allowed>, ConfigError> {
                 .map(Some)
                 .ok_or(ConfigError::InvalidAllowedHosts)
         }
-        Some(_) => Err(ConfigError::InvalidSignIn),
+        _ => Err(ConfigError::InvalidSignIn),
     }
 }
 

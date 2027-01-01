@@ -296,7 +296,7 @@ fn run(new_volume: bool) -> ExitCode {
         Ok(sign_in) => sign_in,
         Err(error) => return fail(&error, USAGE_ERROR),
     };
-    let network = match config::network_sign_in() {
+    let network = match config::network_sign_in(bootstrap::contained() && !sign_in) {
         Ok(network) => network,
         Err(error) => return fail(&error, USAGE_ERROR),
     };

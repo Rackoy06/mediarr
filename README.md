@@ -4,7 +4,7 @@ One application. All your media.
 
 Mediarr is planned as a free, self-hosted media manager: one Rust program with an embedded web interface and optional modules for movies, TV, music, books, indexers, subtitles, quality profiles and requests. Anime libraries managed by Shoko will be observed, never modified.
 
-**Mediarr is at a very early stage.** It currently serves a status page and a health check. It cannot manage media yet and has no release or published image. Sign-in is off unless switched on: for [a home network](#docker) with one line in the compose file, or for [development](#sign-in-for-development) on this computer.
+**Mediarr is at a very early stage.** It currently serves a status page and a health check. It cannot manage media yet and has no release or published image. The container asks you to [create an account](#docker); a source build has sign-in off, except for [development](#sign-in-for-development) on this computer.
 
 ## Run it from source
 
@@ -102,7 +102,6 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
-      - MEDIARR_SIGNIN=lan
     volumes:
       - ./configs/mediarr:/config
     ports:
@@ -121,7 +120,7 @@ it exists, anyone who can reach the page can create it. There is nothing to mana
 
 **Home network only.** This is plain HTTP, so passwords and sessions can be read by someone on
 the network. Do not forward the port on your router
-([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)). Leave out `MEDIARR_SIGNIN`
+([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)). Set `MEDIARR_SIGNIN=off`
 for a status page only. `MEDIARR_ALLOWED_HOSTS` adds names, comma separated, that a browser
 may use besides IP addresses and `localhost`.
 

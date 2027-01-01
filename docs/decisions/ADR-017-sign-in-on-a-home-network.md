@@ -9,8 +9,10 @@ the account exists anyone who can reach the page can create it, and accepted tha
 
 ## What is built
 
-`MEDIARR_SIGNIN=lan` serves a browser sign-in form over plain HTTP. Without it (unset,
-empty or `off`) the server has no sign-in routes, so an upgrade adds nothing to a network.
+The container serves a browser sign-in form over plain HTTP unless `MEDIARR_SIGNIN=off`,
+which leaves no sign-in routes. A native run needs `MEDIARR_SIGNIN=lan`. On by default in the
+container since 1 January 2027, by the owner's choice: updating an install without the line
+adds the sign-in page, and its first visitor takes the account.
 
 - **First account.** While there is no account, the first valid request makes the
   administrator, and only one can. This includes an existing installation with the mode

@@ -16,7 +16,6 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
-      - MEDIARR_SIGNIN=lan
     volumes:
       - ./configs/mediarr:/config
     ports:
@@ -48,7 +47,7 @@ ends when Mediarr restarts. There is nothing to manage yet once you are in.
 - If the log says other users can reach the configuration directory, the folder was made with
   wider permissions. Run the `chmod` it names, or use a new, empty folder.
 - `TZ` has no effect yet.
-- Without the `MEDIARR_SIGNIN` line, the address shows only "Mediarr is running".
+- With `MEDIARR_SIGNIN=off`, the address shows only "Mediarr is running".
 - If the log says the folder holds files but no database, do not delete `mediarr.lock` to get
   past it before checking whether a database was lost. For a new installation, use a new,
   empty folder.
