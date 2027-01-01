@@ -33,6 +33,7 @@ COPY --from=build /notices/ /usr/share/doc/mediarr/
 COPY --from=web /src/frontend/node_modules/svelte/LICENSE.md /usr/share/doc/mediarr/web/svelte.md
 COPY --from=web /src/frontend/node_modules/vite/LICENSE.md /usr/share/doc/mediarr/web/vite.md
 COPY deploy/NOTICES.md /usr/share/doc/mediarr/NOTICES.md
+COPY LICENSE /usr/share/doc/mediarr/LICENSE
 # Published ports cannot reach loopback inside the container.
 ENV MEDIARR_CONFIG_DIR=/config MEDIARR_BIND=0.0.0.0:8967
 EXPOSE 8967

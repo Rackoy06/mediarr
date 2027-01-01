@@ -5,6 +5,7 @@
 !crates
 !frontend
 !deploy/NOTICES.md
+!LICENSE
 frontend/dist
 frontend/node_modules
 frontend/tests

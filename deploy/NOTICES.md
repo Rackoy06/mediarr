@@ -1,5 +1,8 @@
 # Third-party notices
 
+Mediarr is licensed under the GNU Affero General Public License 3.0 only (`LICENSE`). Its source
+is at <https://github.com/Rackoy06/mediarr>.
+
 Mediarr's program includes other people's software. Their licence and notice files are in
 this folder, copied from the sources used for this build:
 

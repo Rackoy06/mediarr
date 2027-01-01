@@ -1,4 +1,5 @@
 [package]
+license = "AGPL-3.0-only"
 name = "mediarr-app"
 description = "Mediarr server: configuration, lifecycle, HTTP and embedded web interface"
 version.workspace = true

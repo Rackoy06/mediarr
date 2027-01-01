@@ -138,7 +138,7 @@ may use besides IP addresses and `localhost`.
 To build the image yourself: `docker build -t mediarr:local .`. The design is in
 [ADR-016](docs/decisions/ADR-016-first-start-on-a-new-volume.md); it was checked on Debian
 ([Linux testing](docs/LINUX_TESTING.md)). The licences of what the image contains are inside
-it, under `/usr/share/doc/mediarr`. Mediarr's own licence is not yet decided.
+it, under `/usr/share/doc/mediarr`. Mediarr itself is AGPL-3.0-only ([LICENSE](LICENSE)).
 
 ## Documents
 
@@ -164,4 +164,4 @@ To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md
 
 ## Licence
 
-Not decided. AGPL-3.0-only is proposed and awaits owner approval and a dependency review. Until a licence file is added, no open-source licence has been granted.
+[AGPL-3.0-only](LICENSE), chosen by the owner on 1 January 2027. Code rewritten from another project is credited in [NOTICES](deploy/NOTICES.md).
