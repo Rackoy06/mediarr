@@ -48,6 +48,10 @@ const MAX_FIELD_BYTES: usize = 32 * 1024;
 /// [`MAX_FIELD_BYTES`] is counted. It may overshoot by one read, so this is approximate.
 const HEAD_BUFFER: usize = 64 * 1024;
 const MAX_KEY: usize = 256;
+/// A TMDB read access token is a long signed string.
+const MAX_TOKEN: usize = 1024;
+/// A poster at the width asked for is far smaller.
+const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 /// A Prowlarr search lists every indexer's releases, each with long links.
 const MAX_PROWLARR_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_QUERY: usize = 256;
@@ -90,13 +94,25 @@ pub struct Endpoint {
     path: String,
     network: Network,
     key: Option<Zeroizing<String>>,
-    /// Prowlarr: the key goes in a header, the reply is JSON and `path` is its base.
-    prowlarr: bool,
+    api: Api,
     /// Most bytes of a reply that are read.
     limit: usize,
     /// One request at a time.
     turn: Arc<Semaphore>,
     wait: Mutex<Wait>,
+}
+
+/// How an endpoint is asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Api {
+    /// `path?query`, with any key as `apikey`.
+    Torznab,
+    /// `path` is a base for a JSON API, and the key goes in `X-Api-Key`.
+    Prowlarr,
+    /// As above, with the key as a bearer token.
+    Bearer,
+    /// As above, for pictures and without a key. One that is missing starts no wait.
+    Images,
 }
 
 #[derive(Default)]
@@ -126,8 +142,39 @@ impl Endpoint {
             endpoint.network = Network::Reachable;
         }
         endpoint.path = endpoint.path.trim_end_matches('/').to_owned();
-        endpoint.prowlarr = true;
+        endpoint.api = Api::Prowlarr;
         endpoint.limit = MAX_PROWLARR_BYTES;
+        Ok(endpoint)
+    }
+
+    /// A public API that takes a bearer token, over `https` only.
+    pub(crate) fn bearer(url: &str, token: Zeroizing<String>) -> Result<Self, EndpointError> {
+        if token.is_empty()
+            || token.len() > MAX_TOKEN
+            || !token.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(EndpointError::Key);
+        }
+        let mut endpoint = Self::public(url, Api::Bearer)?;
+        endpoint.key = Some(token);
+        Ok(endpoint)
+    }
+
+    /// A public image host, over `https` only and with nothing to tell it.
+    pub(crate) fn images(url: &str) -> Result<Self, EndpointError> {
+        let mut endpoint = Self::public(url, Api::Images)?;
+        endpoint.limit = MAX_IMAGE_BYTES;
+        Ok(endpoint)
+    }
+
+    fn public(url: &str, api: Api) -> Result<Self, EndpointError> {
+        let mut endpoint = Self::parsed(url, Network::Public, None)?;
+        // Tests stand in for the host on this computer.
+        if !endpoint.tls && !cfg!(test) {
+            return Err(EndpointError::Plaintext);
+        }
+        endpoint.path = endpoint.path.trim_end_matches('/').to_owned();
+        endpoint.api = api;
         Ok(endpoint)
     }
 
@@ -195,7 +242,7 @@ impl Endpoint {
             path: path.to_owned(),
             network,
             key,
-            prowlarr: false,
+            api: Api::Torznab,
             limit: torznab::MAX_BYTES,
             turn: Arc::new(Semaphore::new(1)),
             wait: Mutex::default(),
@@ -437,6 +484,7 @@ impl Client {
 
         let mut wait = lock();
         match &found {
+            Err(_) if endpoint.api == Api::Images => {}
             Ok(_) => *wait = Wait::default(),
             Err(
                 Error::Limited
@@ -582,7 +630,7 @@ impl Fixture {
             path: "/api".to_owned(),
             network: Network::Local,
             key: None,
-            prowlarr: false,
+            api: Api::Torznab,
             limit: torznab::MAX_BYTES,
             turn: Arc::new(Semaphore::new(1)),
             wait: Mutex::default(),
@@ -624,13 +672,13 @@ async fn send(
     endpoint: &Endpoint,
     query: &str,
 ) -> Result<Response<Incoming>, Error> {
-    let mut target = Zeroizing::new(if endpoint.prowlarr {
-        format!("{}{query}", endpoint.path)
-    } else {
+    let mut target = Zeroizing::new(if endpoint.api == Api::Torznab {
         format!("{}?{query}", endpoint.path)
+    } else {
+        format!("{}{query}", endpoint.path)
     });
     if let Some(key) = &endpoint.key
-        && !endpoint.prowlarr
+        && endpoint.api == Api::Torznab
     {
         target.push_str("&apikey=");
         target.push_str(&Zeroizing::new(encoded(key)));
@@ -640,22 +688,30 @@ async fn send(
         .header(header::USER_AGENT, "Mediarr")
         .header(
             header::ACCEPT,
-            if endpoint.prowlarr {
-                "application/json"
-            } else {
-                "application/rss+xml, application/xml, text/xml"
+            match endpoint.api {
+                Api::Torznab => "application/rss+xml, application/xml, text/xml",
+                Api::Prowlarr | Api::Bearer => "application/json",
+                Api::Images => "image/jpeg, image/png",
             },
         )
         .header(header::ACCEPT_ENCODING, "identity")
         .header(header::CONNECTION, "close")
         .body(Empty::new())
         .map_err(|_| Error::Protocol)?;
-    if endpoint.prowlarr
-        && let Some(key) = &endpoint.key
+    if let Some(key) = &endpoint.key
+        && endpoint.api != Api::Torznab
     {
-        let mut value = header::HeaderValue::from_str(key).map_err(|_| Error::Protocol)?;
+        let (name, text) = if endpoint.api == Api::Bearer {
+            (
+                header::AUTHORIZATION,
+                Zeroizing::new(format!("Bearer {}", key.as_str())),
+            )
+        } else {
+            (header::HeaderName::from_static("x-api-key"), key.clone())
+        };
+        let mut value = header::HeaderValue::from_str(&text).map_err(|_| Error::Protocol)?;
         value.set_sensitive(true);
-        request.headers_mut().insert("x-api-key", value);
+        request.headers_mut().insert(name, value);
     }
     sender
         .send_request(request)

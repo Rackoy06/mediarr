@@ -5,8 +5,7 @@
 //! that address and nowhere else: a new address has to come with its key.
 
 use std::{
-    fmt, fs,
-    io::{self, Read, Write},
+    fmt, fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -17,13 +16,12 @@ use zeroize::Zeroizing;
 
 use crate::{
     outbound::{self, Client, Endpoint, encoded},
-    storage,
+    secretfile::{self, Failed},
     torznab::ParseError,
 };
 
 pub const FILE: &str = "prowlarr.json";
 const TEMPORARY: &str = "prowlarr.json.tmp";
-const MAX_FILE: u64 = 4096;
 const MAX_URL: usize = 512;
 const MAX_RELEASES: usize = 200;
 const MAX_TITLE: usize = 512;
@@ -83,15 +81,6 @@ fn locked(current: &Current) -> MutexGuard<'_, Option<Arc<Connected>>> {
     current.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How far a change to the file got before it failed.
-#[derive(Debug)]
-enum Failed {
-    /// The file is as it was.
-    Unchanged(io::Error),
-    /// It changed, but may not stay so through a power cut.
-    Unsure(io::Error),
-}
-
 /// Lets a test stop a save where a caller could leave it.
 #[cfg(test)]
 type Pause = (
@@ -130,7 +119,7 @@ impl Prowlarr {
             #[cfg(test)]
             pause: Mutex::default(),
         };
-        match load(&directory.join(FILE)) {
+        match secretfile::load::<Stored>(&directory.join(FILE)) {
             Ok(Some(stored)) => {
                 let key = Zeroizing::new(stored.api_key);
                 match prowlarr.endpoint(&stored.url, key) {
@@ -233,7 +222,7 @@ impl Prowlarr {
                 let _ = entered.send(());
                 let _ = release.recv();
             }
-            match save(&directory, stored) {
+            match secretfile::save(&directory, FILE, TEMPORARY, &stored) {
                 Ok(()) => {
                     *locked(&current) = Some(connected);
                     tracing::info!("connected to Prowlarr");
@@ -273,7 +262,7 @@ impl Prowlarr {
                 }
             }
             *locked(&current) = None;
-            sync(&directory).map_err(|error| {
+            secretfile::sync(&directory).map_err(|error| {
                 tracing::error!(%error, "the removal may not be kept; disconnect again");
                 Error::NotStored
             })
@@ -336,79 +325,6 @@ fn releases(body: &[u8]) -> Result<Vec<Release>, ParseError> {
     found.sort_by_key(|release| std::cmp::Reverse(release.seeders));
     found.truncate(MAX_RELEASES);
     Ok(found)
-}
-
-/// Only a regular file of one name that no other user can read is believed.
-fn load(path: &Path) -> io::Result<Option<Stored>> {
-    let mut options = fs::File::options();
-    options.read(true);
-    // The open file is what is examined, and a link is not followed to it.
-    #[cfg(target_os = "linux")]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(
-        &mut options,
-        libc::O_NOFOLLOW | libc::O_NONBLOCK,
-    );
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let found = file.metadata()?;
-    if !storage::is_unlinked_file(&found) || !storage::owner_only(&found) || found.len() > MAX_FILE
-    {
-        return Err(io::Error::other(
-            "it is not a private file of the expected size",
-        ));
-    }
-    let mut text = Zeroizing::new(String::new());
-    file.take(MAX_FILE).read_to_string(&mut text)?;
-    // The parser's own message could repeat the file.
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|_| io::Error::other("it is not as Mediarr writes it"))
-}
-
-/// Replaces the file as a whole, private from the moment it exists.
-fn save(directory: &Path, stored: Stored) -> Result<(), Failed> {
-    let key = Zeroizing::new(stored.api_key);
-    let mut text = Zeroizing::new(
-        serde_json::to_vec(&Stored {
-            url: stored.url,
-            api_key: key.to_string(),
-        })
-        .map_err(|error| Failed::Unchanged(error.into()))?,
-    );
-    text.push(b'\n');
-    let temporary = directory.join(TEMPORARY);
-    // Left by an interrupted save. Removing a link removes the link only.
-    match fs::remove_file(&temporary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(Failed::Unchanged(error)),
-    }
-    let written = (|| {
-        let mut file = storage::new_private_file(&temporary)?;
-        if !storage::owner_only(&file.metadata()?) {
-            return Err(io::Error::other("the folder would let other users read it"));
-        }
-        file.write_all(&text)?;
-        file.sync_all()?;
-        fs::rename(&temporary, directory.join(FILE))
-    })();
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        return Err(Failed::Unchanged(error));
-    }
-    sync(directory).map_err(Failed::Unsure)
-}
-
-/// So that a new or removed name survives a power cut.
-fn sync(directory: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    fs::File::open(directory)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = directory;
-    Ok(())
 }
 
 #[cfg(test)]

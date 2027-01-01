@@ -64,6 +64,12 @@ enum ErrorCode {
     ProwlarrRefused,
     ProwlarrFailed,
     ProwlarrNotStored,
+    MetadataNotSet,
+    MetadataToken,
+    MetadataUnreachable,
+    MetadataRefused,
+    MetadataFailed,
+    MetadataNotStored,
     SearchBusy,
     SearchWaiting,
     SearchUnreachable,
@@ -116,6 +122,7 @@ impl IntoResponse for ApiError {
 mod prowlarr;
 mod search;
 mod sign_in;
+mod titles;
 
 /// The development search fixture (ADR-014).
 pub enum TestSearch {

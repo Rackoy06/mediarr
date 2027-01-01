@@ -10,6 +10,7 @@
   import Search from "./Search.svelte";
   import Setup from "./Setup.svelte";
   import System from "./System.svelte";
+  import Titles from "./Titles.svelte";
 
   interface Props {
     username: string;
@@ -31,6 +32,10 @@
     );
   };
   let heading: HTMLHeadingElement;
+
+  const pages = ["Titles", "Releases", "System"] as const;
+  /** Every page stays loaded; only the chosen one is shown. */
+  let page = $state<(typeof pages)[number]>("Titles");
 
   /** Set once this view is left: answers still on their way no longer matter. */
   let gone = false;
@@ -82,33 +87,53 @@
   {/if}
 </div>
 
-{#if searchable}
-  <Search {leaving} {onsignedout} />
-{/if}
-
-<Prowlarr {leaving} {onsignedout} />
-
-<Setup {leaving} {onsignedout} onloaded={found} />
-
-<System {leaving} {onsignedout} />
-
-<h3 id="modules">Modules</h3>
-{#if modules}
-  <ul aria-labelledby="modules" aria-busy={loading}>
-    {#each modules as module (module.id)}
-      <li>
-        <span>{module.name}</span>
-        <span class="state">
-          {module.status === "test_fixture"
-            ? "test fixture only"
-            : module.status}
-        </span>
-      </li>
+<div class="signed">
+  <nav aria-label="Pages">
+    {#each pages as name (name)}
+      <button
+        type="button"
+        class="secondary"
+        aria-current={page === name ? "page" : undefined}
+        onclick={() => (page = name)}
+      >
+        {name}
+      </button>
     {/each}
-  </ul>
-{:else if loading}
-  <p role="status">Loading the module list…</p>
-{/if}
+  </nav>
+
+  <div hidden={page !== "Titles"}>
+    <Titles {leaving} {onsignedout} />
+  </div>
+
+  <div hidden={page !== "Releases"}>
+    {#if searchable}
+      <Search {leaving} {onsignedout} />
+    {/if}
+    <Prowlarr {leaving} {onsignedout} />
+  </div>
+
+  <div hidden={page !== "System"}>
+    <Setup {leaving} {onsignedout} onloaded={found} />
+    <System {leaving} {onsignedout} />
+    <h3 id="modules">Modules</h3>
+    {#if modules}
+      <ul aria-labelledby="modules" aria-busy={loading}>
+        {#each modules as module (module.id)}
+          <li>
+            <span>{module.name}</span>
+            <span class="state">
+              {module.status === "test_fixture"
+                ? "test fixture only"
+                : module.status}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {:else if loading}
+      <p role="status">Loading the module list…</p>
+    {/if}
+  </div>
+</div>
 
 <div class="actions">
   <button
@@ -125,6 +150,30 @@
 </div>
 
 <style>
+  /* The signed-in pages have posters and lists, and want the width. */
+  :global(main:has(.signed)) {
+    max-width: 72rem;
+    padding-top: 2rem;
+  }
+
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+    padding-bottom: 0.75rem;
+  }
+
+  nav button {
+    margin: 0;
+  }
+
+  nav button[aria-current="page"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
   ul {
     margin: 0;
     padding: 0;

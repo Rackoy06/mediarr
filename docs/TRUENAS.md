@@ -35,6 +35,11 @@ install that has the sign-in line but never had an account made. After that, sig
 your name and password. If a new installation already asks you to sign in, someone else got
 there first: run `docker compose run --rm mediarr admin reset-password` with Mediarr stopped.
 
+**Titles.** The Titles page finds films, shows and anime with their posters. It needs your own
+free TMDB token, for personal use: make an account at themoviedb.org, open Settings, then API,
+and copy the **API Read Access Token**. Releases for a title come from Prowlarr, below, which is
+connected on the Releases page.
+
 **Search.** Once signed in, enter your Prowlarr address and its API key (Prowlarr, Settings,
 General). With both in the same `arr` network the address is `http://prowlarr:9696`; otherwise
 use `http://your-nas-ip:9696`. Searching downloads nothing.

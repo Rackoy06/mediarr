@@ -6,6 +6,8 @@ Notable changes are recorded here. No version has been released, and the version
 
 ### Added
 
+- One search for films, shows and anime, with posters, seasons and episodes, and releases from your Prowlarr when you ask ([ADR-019](docs/decisions/ADR-019-title-search.md)). Needs your own TMDB token. Nothing is downloaded.
+- The signed-in pages are split into Titles, Releases and System.
 - The home network sign-in closes its folder and database to other users itself instead of refusing to start.
 - Saving the Prowlarr connection works where a NAS widens the permissions of new files.
 - Search through your own Prowlarr: connect it once with its address and API key ([ADR-018](docs/decisions/ADR-018-prowlarr-search.md)). Nothing is downloaded.

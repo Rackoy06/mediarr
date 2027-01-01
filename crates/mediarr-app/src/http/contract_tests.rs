@@ -14,11 +14,12 @@ use super::*;
 
 const DOCUMENT: &str = include_str!("../../openapi.json");
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const SOURCES: [&str; 4] = [
+const SOURCES: [&str; 5] = [
     include_str!("../http.rs"),
     include_str!("sign_in.rs"),
     include_str!("search.rs"),
     include_str!("prowlarr.rs"),
+    include_str!("titles.rs"),
 ];
 const CHECK_PATH: &str = "/api/v1/diagnostics/database-check";
 
@@ -153,7 +154,7 @@ impl Modify for Session {
     info(
         title = "Mediarr API",
         version = "v1",
-        description = "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with a sign-in switched on, and answers with Cache-Control: no-store. With MEDIARR_SIGNIN=lan the Host must be a private address, localhost or a listed name, and the session cookie is mediarr_session. With the development sign-in (MEDIARR_DEV_SIGNIN=1) the Host is mediarr.localhost:<port>, the cookie is __Host-mediarr_session and no account can be created. There is no CORS.",
+        description = "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with a sign-in switched on, and answers with Cache-Control: no-store, except posters, which a browser may keep for a day. With MEDIARR_SIGNIN=lan the Host must be a private address, localhost or a listed name, and the session cookie is mediarr_session. With the development sign-in (MEDIARR_DEV_SIGNIN=1) the Host is mediarr.localhost:<port>, the cookie is __Host-mediarr_session and no account can be created. There is no CORS.",
     ),
     paths(
         crate::http::health,
@@ -168,6 +169,13 @@ impl Modify for Session {
         start_check,
         cancel_check,
         crate::http::search::search,
+        crate::http::titles::connection,
+        crate::http::titles::connect,
+        crate::http::titles::forget,
+        crate::http::titles::search,
+        crate::http::titles::seasons,
+        crate::http::titles::episodes,
+        crate::http::titles::poster,
         crate::http::prowlarr::connection,
         crate::http::prowlarr::connect,
         crate::http::prowlarr::forget,
@@ -235,7 +243,10 @@ async fn each_path_accepts_exactly_the_documented_methods() {
     let server = server_with_search(1);
     let cookie = signed_in(&server).await;
     for (path, operations) in document()["paths"].as_object().unwrap() {
-        let concrete = path.replace("{id}", "0000000000000000");
+        let concrete = path
+            .replace("{id}", "0000000000000000")
+            .replace("{number}", "1")
+            .replace("{file}", "a.jpg");
         for method in METHODS {
             // Without a session, so that nothing is started, changed or signed out.
             let body = if method == "GET" { "" } else { "{}" };

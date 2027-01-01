@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 use super::ErrorEnvelope;
-use super::{ApiError, ErrorCode, Facts, TestSearch, no_store, prowlarr, search};
+use super::{ApiError, ErrorCode, Facts, TestSearch, no_store, prowlarr, search, titles};
 use crate::{
     accounts::Rejected,
     dbcheck::{self, DatabaseCheck, Outcome, Problem, Snapshot},
@@ -25,6 +25,7 @@ use crate::{
     prowlarr::Prowlarr,
     settings::{Settings, Source},
     signin::{self, Refusal, SetupRefusal, SignIn, Token},
+    tmdb::Tmdb,
 };
 
 /// For local development, where a browser accepts `Secure` cookies over its own loopback.
@@ -91,8 +92,10 @@ pub(super) fn routes(
     };
     let (read, start) = (check.clone(), check.clone());
     let indexers = Arc::new(Prowlarr::new(state.directory()));
+    let tmdb = Arc::new(Tmdb::new(state.directory()));
     router
         .merge(prowlarr::routes(indexers))
+        .merge(titles::routes(tmdb))
         // Only a home network server can lack an account, and so make one.
         .route("/api/v1/account", post(create_account))
         .route(

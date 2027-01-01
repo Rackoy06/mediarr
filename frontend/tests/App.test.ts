@@ -72,6 +72,7 @@ beforeEach(() => {
   replies = {
     "GET /api/v1/setup": [overview("defaults")],
     "GET /api/v1/prowlarr": [json(200, { url: null })],
+    "GET /api/v1/metadata": [json(200, { configured: false })],
     "GET /api/v1/system": [details(5)],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
@@ -104,6 +105,10 @@ const calls = () =>
   request.mock.calls.map(
     ([path, init]) => `${init?.method ?? "GET"} ${String(path)}`,
   );
+
+/** The signed-in pages are all loaded; only the chosen one can be used. */
+const visit = async (name: string) =>
+  fireEvent.click(await screen.findByRole("button", { name }));
 
 async function enter(password = "zebra-quilt-canary-7391") {
   await fireEvent.input(field("User name"), { target: { value: "sam" } });
@@ -388,6 +393,7 @@ describe("setup overview", () => {
   it("describes the defaults and offers nothing to change", async () => {
     signedIn();
     render(App);
+    await visit("System");
     await shows("there was no settings.json");
     expect(region().textContent).toContain("None yet.");
     expect(region().textContent).toContain("mediarr config check");
@@ -404,6 +410,7 @@ describe("setup overview", () => {
       overview("file", { enabled: true, available: true }),
     ];
     render(App);
+    await visit("System");
     await shows("Read from settings.json");
     expect(region().textContent).toContain("Movies");
     expect(region().textContent).toContain("1 of 1.");
@@ -419,6 +426,7 @@ describe("setup overview", () => {
     signedIn();
     replies["GET /api/v1/setup"] = [reply, overview("defaults")];
     render(App);
+    await visit("System");
     await shows("The setup could not be loaded.");
     await shows("Movies");
     await fireEvent.click(button("Load setup"));
@@ -430,6 +438,7 @@ describe("setup overview", () => {
     signedIn();
     replies["GET /api/v1/setup"] = [signedOut];
     render(App);
+    await visit("System");
     await shows("Your session has ended.");
   });
 
@@ -443,6 +452,7 @@ describe("setup overview", () => {
       () => new Response(null, { status: 204 }),
     ];
     render(App);
+    await visit("System");
     await shows("Loading the setup…");
     await fireEvent.click(button("Sign out"));
     await shows("You are signed out.");
@@ -464,6 +474,7 @@ describe("setup overview", () => {
       () => new Promise((resolve) => (leave = resolve)),
     ];
     render(App);
+    await visit("System");
     await shows("Loading the setup…");
     await fireEvent.click(button("Sign out"));
     respond(Response.json({}, { status: 401 }));
@@ -488,6 +499,7 @@ describe("test search", () => {
   ])("is offered only when the server says it is on (%#)", async (over, on) => {
     replies["GET /api/v1/setup"] = [overview("file", over)];
     render(App);
+    await visit("Releases");
     await shows("Read from settings.json");
     expect(screen.queryByLabelText("Search text") !== null).toBe(on);
     expect(calls()).not.toContain("POST /api/v1/indexers/search");
@@ -519,6 +531,7 @@ describe("system details", () => {
     signedIn();
     replies["GET /api/v1/system"] = [details(seconds)];
     render(App);
+    await visit("System");
     await says(text);
     expect(region().textContent).toContain("0.0.0");
     expect(region().textContent).toContain("Database schema at start");
@@ -532,6 +545,7 @@ describe("system details", () => {
       () => new Promise((resolve) => (respond = resolve)),
     ];
     render(App);
+    await visit("System");
     await says("5 seconds");
     expect(requests()).toBe(1);
     refresh().focus();
@@ -557,6 +571,7 @@ describe("system details", () => {
     signedIn();
     replies["GET /api/v1/system"] = [details(5), reply, details(60)];
     render(App);
+    await visit("System");
     await says("5 seconds");
     await fireEvent.click(refresh());
     await says("could not be loaded");
@@ -570,6 +585,7 @@ describe("system details", () => {
     signedIn();
     replies["GET /api/v1/system"] = [details(5), signedOut];
     render(App);
+    await visit("System");
     await says("5 seconds");
     await fireEvent.click(refresh());
     await shows("Your session has ended.");
@@ -585,6 +601,7 @@ describe("system details", () => {
       () => new Response(null, { status: 204 }),
     ];
     render(App);
+    await visit("System");
     await shows("Loading the system details…");
     await fireEvent.click(button("Sign out"));
     await shows("You are signed out.");
@@ -617,6 +634,8 @@ describe("database check", () => {
     replies["GET /api/v1/modules"] = [catalog];
     if (states.length) replies[`GET ${PATH}`] = states;
     const view = render(App);
+    await tick();
+    await fireEvent.click(button("System"));
     await tick();
     return view;
   }
@@ -915,6 +934,7 @@ describe("Prowlarr", () => {
       json(200, { url: URL_, version: "2" }),
     ];
     render(App);
+    await visit("Releases");
     await waitFor(() => screen.getByLabelText("API key"));
     await type("API key", KEY);
     await send("API key");
@@ -945,6 +965,7 @@ describe("Prowlarr", () => {
       }),
     ];
     render(App);
+    await visit("Releases");
     await waitFor(() => screen.getByLabelText("Film or show"));
     await type("Film or show", "bunny");
     await send("Film or show");
@@ -952,6 +973,99 @@ describe("Prowlarr", () => {
     screen.getByText("<img src=x>");
     screen.getByText("Mine · 2.0 GiB · 7 seeders · 3 days old");
     expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("titles", () => {
+  const release = {
+    title: "Show S01E02 1080p",
+    indexer: "Mine",
+    size: "1024",
+    seeders: 3,
+    age_days: 1,
+  };
+  const title = (kind: string, id: number, anime = false) => ({
+    kind,
+    id,
+    title: "Same <b>Name</b>",
+    year: 1999,
+    overview: "About it.",
+    poster: kind === "movie" ? "abc123.jpg" : null,
+    anime,
+  });
+
+  beforeEach(() => (replies["GET /api/v1/session"] = [account]));
+
+  it("asks for the token before anything, and forgets it once saved", async () => {
+    replies["POST /api/v1/metadata"] = [json(200, { configured: true })];
+    render(App);
+    const label = "TMDB API Read Access Token";
+    const input = (await screen.findByLabelText(label)) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "secret-token" } });
+    await fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await screen.findByLabelText("Title");
+    expect(document.body.innerHTML).not.toContain("secret-token");
+    expect(page()).toContain("not endorsed or certified by TMDB");
+  });
+
+  it("finds films and shows together, and releases only when asked", async () => {
+    replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["POST /api/v1/titles"] = [
+      json(200, { titles: [title("movie", 1), title("show", 1, true)] }),
+    ];
+    replies["GET /api/v1/titles/show/1"] = [
+      json(200, { seasons: [{ number: 1, name: "Season 1", episodes: 1 }] }),
+    ];
+    replies["GET /api/v1/titles/show/1/season/1"] = [
+      json(200, { episodes: [{ number: 2, name: "Two", aired: null }] }),
+    ];
+    replies["POST /api/v1/search"] = [json(200, { releases: [release] })];
+    render(App);
+    const input = await screen.findByLabelText("Title");
+    await fireEvent.input(input, { target: { value: "same name" } });
+    await fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await shows("2 titles.");
+    expect(page()).toContain("Film · 1999");
+    expect(page()).toContain("Anime · Series · 1999");
+    expect(page()).toContain("No poster");
+    expect(document.querySelector("b")).toBeNull();
+    expect(
+      document.querySelector('img[src="/api/v1/posters/abc123.jpg"]'),
+    ).not.toBeNull();
+
+    await fireEvent.click(button(/Anime · Series/));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Season 1" }),
+    );
+    await screen.findByRole("list", { name: "Episodes" });
+    expect(calls()).not.toContain("POST /api/v1/search");
+    await fireEvent.click(button("Find releases of episode 2"));
+    await shows("Show S01E02 1080p");
+    const sent = request.mock.calls.find(
+      ([path]) => String(path) === "/api/v1/search",
+    )?.[1]?.body as string;
+    expect(JSON.parse(sent)).toEqual({ query: "Same <b>Name</b> S01E02" });
+  });
+
+  it("says to connect Prowlarr when releases cannot be asked for", async () => {
+    replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["POST /api/v1/titles"] = [
+      json(200, { titles: [title("movie", 1)] }),
+    ];
+    replies["POST /api/v1/search"] = [
+      json(409, {
+        error: { code: "prowlarr_not_set", message: "Connect Prowlarr first." },
+      }),
+    ];
+    render(App);
+    const input = await screen.findByLabelText("Title");
+    await fireEvent.input(input, { target: { value: "x" } });
+    await fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Film · 1999/ }),
+    );
+    await fireEvent.click(button("Find releases"));
+    await shows("Connect Prowlarr first.");
   });
 });
 
