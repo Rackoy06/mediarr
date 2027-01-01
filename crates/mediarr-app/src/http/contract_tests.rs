@@ -14,12 +14,13 @@ use super::*;
 
 const DOCUMENT: &str = include_str!("../../openapi.json");
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
     include_str!("../http.rs"),
     include_str!("sign_in.rs"),
     include_str!("search.rs"),
     include_str!("prowlarr.rs"),
     include_str!("titles.rs"),
+    include_str!("downloads.rs"),
 ];
 const CHECK_PATH: &str = "/api/v1/diagnostics/database-check";
 
@@ -169,10 +170,15 @@ impl Modify for Session {
         start_check,
         cancel_check,
         crate::http::search::search,
+        crate::http::downloads::connection,
+        crate::http::downloads::connect,
+        crate::http::downloads::forget,
+        crate::http::downloads::grab,
         crate::http::titles::connection,
         crate::http::titles::connect,
         crate::http::titles::forget,
         crate::http::titles::search,
+        crate::http::titles::trending,
         crate::http::titles::seasons,
         crate::http::titles::episodes,
         crate::http::titles::poster,
@@ -401,4 +407,20 @@ async fn a_body_that_is_given_up_has_the_documented_shape() {
     let reply = send_to(&server.router, builder, Body::from_stream(Never)).await;
     assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT);
     documented("/api/v1/session", "POST", &reply);
+}
+
+/// Two types of one name would share one schema in the document, and one would be described
+/// with the other's fields.
+#[test]
+fn every_schema_in_the_source_has_its_own_name() {
+    let mut names = BTreeSet::new();
+    for source in SOURCES {
+        for piece in source.split("derive(utoipa::ToSchema)").skip(1) {
+            // The first struct or enum after the derive is the type it belongs to.
+            let mut words = piece.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            words.find(|word| matches!(*word, "struct" | "enum"));
+            let name = words.find(|word| !word.is_empty()).unwrap();
+            assert!(names.insert(name), "two schemas are called {name}");
+        }
+    }
 }

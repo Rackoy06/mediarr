@@ -39,7 +39,7 @@ fn loopback(url: &str, key: Zeroizing<String>) -> Endpoint {
     endpoint
 }
 
-fn under_test(directory: &Path) -> Prowlarr {
+pub(crate) fn under_test(directory: &Path) -> Prowlarr {
     let mut prowlarr = Prowlarr::new(directory);
     prowlarr.test_endpoint = Some(loopback);
     prowlarr
@@ -128,6 +128,7 @@ async fn a_search_keeps_no_link_and_no_echo_of_the_key() {
                 size: None,
                 seeders: Some(90),
                 age_days: None,
+                link: None,
             },
             Release {
                 title: "Few".to_owned(),
@@ -135,6 +136,7 @@ async fn a_search_keeps_no_link_and_no_echo_of_the_key() {
                 size: Some(5),
                 seeders: Some(1),
                 age_days: Some(2),
+                link: None,
             },
         ]
     );

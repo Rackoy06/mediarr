@@ -24,6 +24,8 @@ hyper-util = { version = "=0.1.23", features = ["http1", "server-graceful", "ser
 ctutils = "=0.4.9"
 getrandom = "=0.4.4"
 serde_json = "=1.0.157"
+# A torrent is named by the SHA-1 of its contents (ADR-020).
+sha1 = "=0.11.0"
 # Outbound indexer requests (ADR-013). `logging` stays off so that TLS writes no log.
 http-body-util = "=0.1.5"
 rustls-native-certs = "=0.8.5"

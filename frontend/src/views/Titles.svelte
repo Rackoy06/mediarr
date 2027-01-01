@@ -9,6 +9,7 @@
     saveToken,
     searchTitles,
     seasonsOf,
+    trendingTitles,
     type Episode,
     type Reply,
     type Season,
@@ -30,6 +31,9 @@
   let token = $state("");
   let query = $state("");
   let titles = $state<Title[] | null>(null);
+  /** Shown until something is searched for. */
+  let trending = $state<Title[] | null>(null);
+  const listed = $derived(titles ?? trending);
   let chosen = $state<Title | null>(null);
   let seasons = $state<Season[] | null>(null);
   let season = $state<number | null>(null);
@@ -69,7 +73,14 @@
   onMount(async () => {
     const said = value(await metadata());
     if (said !== null) configured = said;
+    if (said) await browse();
   });
+
+  /** A failure here only leaves the page as it was. */
+  async function browse() {
+    const reply = await trendingTitles();
+    if (!gone && !leaving && reply.kind === "ok") trending = reply.value;
+  }
 
   async function save(event: SubmitEvent) {
     // The browser must never send the form itself.
@@ -84,6 +95,7 @@
     if (saved === null) return;
     token = "";
     configured = saved;
+    if (saved) await browse();
   }
 
   async function disconnect() {
@@ -94,7 +106,7 @@
     busy = false;
     if (saved === null) return;
     configured = saved;
-    titles = chosen = null;
+    titles = trending = chosen = null;
     status = "";
   }
 
@@ -211,13 +223,14 @@
       <button type="submit" aria-disabled={busy || leaving}>Save</button>
     </form>
   {:else if configured}
-    <form role="search" onsubmit={(event) => void search(event)}>
-      <label for="title-text">Title</label>
+    <form class="finder" role="search" onsubmit={(event) => void search(event)}>
+      <label class="hidden" for="title-text">Title</label>
       <input
         id="title-text"
         type="search"
         maxlength="80"
         autocomplete="off"
+        placeholder="Search films, shows and anime"
         bind:value={query}
       />
       <button type="submit" aria-disabled={leaving}>Find title</button>
@@ -259,6 +272,15 @@
           </button>
         {/each}
       </div>
+    {/if}
+
+    {#if season !== null}
+      <button
+        type="button"
+        onclick={() => void find(`${chosen?.title} S${two(season ?? 0)}`)}
+      >
+        Find whole season {season}
+      </button>
     {/if}
 
     {#if episodes && season !== null}
@@ -310,11 +332,12 @@
       </p>
     {/if}
     {#if releases}
-      <Releases {releases} />
+      <Releases {releases} {onsignedout} />
     {/if}
-  {:else if titles}
+  {:else if listed}
+    <h4 class="shelf">{titles ? "Results" : "Trending this week"}</h4>
     <ul class="posters" aria-label="Titles">
-      {#each titles as title (`${title.kind}-${title.id}`)}
+      {#each listed as title (`${title.kind}-${title.id}`)}
         <li>
           <button type="button" onclick={() => void choose(title)}>
             {#if title.poster && shown(title.poster)}
@@ -349,6 +372,39 @@
 </section>
 
 <style>
+  .finder {
+    display: flex;
+    gap: 0.75rem;
+    max-width: 40rem;
+  }
+
+  .finder input,
+  .finder button {
+    margin: 0;
+  }
+
+  .finder button {
+    white-space: nowrap;
+  }
+
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .shelf {
+    margin: 1.5rem 0 0.75rem;
+    font-size: 1.15rem;
+  }
+
+  .posters button:hover img,
+  .posters button:hover .blank {
+    outline: 3px solid var(--accent);
+  }
+
   .posters {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
@@ -401,8 +457,11 @@
   article {
     display: flex;
     flex-wrap: wrap;
-    gap: 1.25rem;
+    gap: 1.5rem;
     margin-top: 1rem;
+    padding: 1.25rem;
+    border-radius: 10px;
+    background: var(--surface);
   }
 
   article img {
@@ -415,9 +474,9 @@
     flex: 1 1 14rem;
   }
 
-  h4 {
+  article h4 {
     margin: 0;
-    font-size: 1.5rem;
+    font-size: 1.75rem;
   }
 
   .overview {

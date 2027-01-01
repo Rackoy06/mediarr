@@ -28,7 +28,7 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Build and push
+      - name: Build
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
           docker build \
@@ -36,8 +36,8 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$image:${GITHUB_SHA::12}" .
-          # Only the commit's tag. `latest` moves after the checks below pass.
-          docker push "$image:${GITHUB_SHA::12}"
+          # Nothing is pushed until this very image has passed against a real qBittorrent.
+          echo "BUILT=$(docker image inspect "$image:${GITHUB_SHA::12}" --format '{{.Id}}')" >> "$GITHUB_ENV"
       - name: Test the permission repair on Linux, not as root
         run: |
           docker build --build-arg "REVISION=$GITHUB_SHA" --target build --tag mediarr-build .
@@ -45,12 +45,117 @@ jobs:
             cargo test --release --locked --package mediarr-app --lib repair_)
           echo "$out"
           grep -q 'test result: ok. 4 passed' <<<"$out"
+      - name: Send releases to a real qBittorrent on a network with no way out
+        env:
+          QBITTORRENT: qbittorrentofficial/qbittorrent-nox@sha256:6b5e82f11632e54ac0392b666f5592cdedfe2d4372eb55a02dcf35f906a12643
+        run: |
+          mkdir "$RUNNER_TEMP/grab"
+          cat > "$RUNNER_TEMP/grab/prowlarr.py" <<'PY'
+          import hashlib, json
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          # A torrent of one small made-up file, with a tracker that cannot exist.
+          piece = hashlib.sha1(b"harmless").digest()
+          info = b"d6:lengthi8e4:name12:harmless.txt12:piece lengthi16384e6:pieces20:" + piece + b"e"
+          torrent = b"d8:announce26:udp://tracker.invalid:6969" + b"4:info" + info + b"e"
+          magnet = "magnet:?xt=urn:btih:" + hashlib.sha1(b"another made-up release").hexdigest()
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  here = "http://" + self.headers["Host"]
+                  if self.path.startswith("/1/download?"):
+                      body = torrent
+                  elif self.path.startswith("/api/v1/system/status"):
+                      body = json.dumps({"appName": "Prowlarr", "version": "ci"}).encode()
+                  else:
+                      one = {"indexer": "ci", "protocol": "torrent", "size": 8}
+                      body = json.dumps([
+                          dict(one, title="File", seeders=2, downloadUrl=here + "/1/download?apikey=ci-key&link=a"),
+                          dict(one, title="Magnet", seeders=1, magnetUrl=magnet),
+                      ]).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+          HTTPServer(("", 9696), Handler).serve_forever()
+          PY
+          cat > "$RUNNER_TEMP/grab/drive.py" <<'PY'
+          import json, sys, time, urllib.parse, urllib.request
+          from http.cookiejar import CookieJar
+          base, password = "http://mediarr:8967", sys.argv[1]
+          web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+          def send(path, data=None):
+              headers = {"Origin": base, "X-Mediarr-Request": "1", "Content-Type": "application/json"}
+              body = None if data is None else json.dumps(data).encode()
+              try:
+                  with web.open(urllib.request.Request(base + path, body, headers), timeout=90) as reply:
+                      return json.load(reply)
+              except urllib.error.HTTPError as error:
+                  sys.exit(f"{path}: {error.code} {error.read().decode()}")
+          for attempt in range(60):
+              try:
+                  urllib.request.urlopen(base + "/api/v1/health", timeout=2)
+                  urllib.request.urlopen("http://qbit:8080/", timeout=2)
+                  break
+              except OSError:
+                  time.sleep(2)
+          send("/api/v1/account", {"username": "sam", "password": "walnut-ferry-canary-4826"})
+          send("/api/v1/session", {"username": "sam", "password": "walnut-ferry-canary-4826"})
+          send("/api/v1/prowlarr", {"url": "http://prowlarr:9696", "api_key": "ci-key"})
+          send("/api/v1/downloader", {"url": "http://qbit:8080", "username": "admin", "password": password, "category": ""})
+          releases = send("/api/v1/search", {"query": "anything"})["releases"]
+          assert len(releases) == 2 and all(release["id"] for release in releases), releases
+          for release in releases:
+              said = send("/api/v1/downloads", {"id": release["id"]})
+              assert said == {"outcome": "added"}, (release["title"], said)
+          for release in releases:
+              said = send("/api/v1/downloads", {"id": release["id"]})
+              assert said == {"outcome": "already"}, (release["title"], said)
+          # Asked directly: exactly those two are there.
+          qbit = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+          form = urllib.parse.urlencode({"username": "admin", "password": password}).encode()
+          qbit.open(urllib.request.Request("http://qbit:8080/api/v2/auth/login", form, {"Referer": "http://qbit:8080"}))
+          listed = json.load(qbit.open("http://qbit:8080/api/v2/torrents/info"))
+          assert len(listed) == 2, listed
+          try:
+              urllib.request.urlopen("http://1.1.1.1/", timeout=5)
+              sys.exit("this network reaches outside")
+          except OSError:
+              pass
+          print("added both to qBittorrent", sys.version.split()[0])
+          PY
+          docker network create --internal grab
+          docker run -d --name qbit --network grab -e QBT_LEGAL_NOTICE=confirm -e QBT_WEBUI_PORT=8080 "$QBITTORRENT"
+          docker run -d --name prowlarr --network grab -v "$RUNNER_TEMP/grab/prowlarr.py:/p.py:ro" python:3-alpine python /p.py
+          docker run -d --name mediarr --network grab -e PUID=568 -e PGID=568 -e MEDIARR_ALLOWED_HOSTS=mediarr \
+            -v "$RUNNER_TEMP/grab/config:/config" "$BUILT"
+          password=
+          for _ in $(seq 1 60); do
+            password=$(docker logs qbit 2>&1 | sed -n 's/.*temporary password is provided for this session: *//p' | tail -1 | tr -d '\r')
+            [ -n "$password" ] && break
+            sleep 2
+          done
+          [ -n "$password" ] || { docker logs qbit; exit 1; }
+          echo "::add-mask::$password"
+          if ! docker run --rm --network grab -v "$RUNNER_TEMP/grab/drive.py:/d.py:ro" python:3-alpine python /d.py "$password"; then
+            docker logs mediarr
+            docker logs qbit
+            exit 1
+          fi
+          if docker logs mediarr 2>&1 | grep -qF "$password"; then exit 1; fi
+          docker rm -f qbit prowlarr mediarr
+          docker network rm grab
+      - name: Push the tested image under the commit's tag
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          # `latest` moves after the checks below pass.
+          docker push "$image:${GITHUB_SHA::12}"
       - name: Pull the pushed image by digest and check it
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
           pinned=$(docker image inspect "$image:${GITHUB_SHA::12}" --format '{{index .RepoDigests 0}}')
           docker image rm "$image:${GITHUB_SHA::12}"
           docker pull "$pinned"
+          # What the registry serves is what was tested.
+          test "$(docker image inspect "$pinned" --format '{{.Id}}')" = "$BUILT"
           # Without a mount nothing is made.
           if docker run --rm "$pinned"; then exit 1; fi
           # The licence files travel with the program.
@@ -151,6 +256,11 @@ jobs:
           said 'holds files but no database'
           if sudo test -e "$config/mediarr.db"; then exit 1; fi
           compose down
+          echo "PINNED=$pinned" >> "$GITHUB_ENV"
+      - name: Move latest to the build that passed
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          pinned="$PINNED"
           # `latest` becomes exactly the build that was just checked.
           docker tag "$pinned" "$image:latest"
           pushed=$(docker push "$image:latest")

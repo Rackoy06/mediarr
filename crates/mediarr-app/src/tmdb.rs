@@ -256,6 +256,20 @@ impl Tmdb {
             .collect())
     }
 
+    /// What TMDB lists as trending this week, to show before anything is searched.
+    pub async fn trending(&self) -> Result<Vec<Title>, Error> {
+        let endpoint = self.current()?;
+        let found: Found = self
+            .ask(&endpoint, "/3/trending/all/week".to_owned())
+            .await?;
+        Ok(found
+            .results
+            .into_iter()
+            .filter_map(Listed::title)
+            .take(MAX_TITLES)
+            .collect())
+    }
+
     pub async fn seasons(&self, show: u32) -> Result<Vec<Season>, Error> {
         let endpoint = self.current()?;
         let found: Show = self.ask(&endpoint, format!("/3/tv/{show}")).await?;

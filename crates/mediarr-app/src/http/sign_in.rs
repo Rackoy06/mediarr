@@ -17,10 +17,13 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 use super::ErrorEnvelope;
-use super::{ApiError, ErrorCode, Facts, TestSearch, no_store, prowlarr, search, titles};
+use super::{
+    ApiError, ErrorCode, Facts, TestSearch, downloads, no_store, prowlarr, search, titles,
+};
 use crate::{
     accounts::Rejected,
     dbcheck::{self, DatabaseCheck, Outcome, Problem, Snapshot},
+    downloads::Downloads,
     modules::{self, CATALOG, SEARCH_FIXTURE_MODULE},
     prowlarr::Prowlarr,
     settings::{Settings, Source},
@@ -93,8 +96,10 @@ pub(super) fn routes(
     let (read, start) = (check.clone(), check.clone());
     let indexers = Arc::new(Prowlarr::new(state.directory()));
     let tmdb = Arc::new(Tmdb::new(state.directory()));
+    let grabs = Arc::new(Downloads::new(state.directory(), Arc::clone(&indexers)));
     router
-        .merge(prowlarr::routes(indexers))
+        .merge(prowlarr::routes(indexers, Arc::clone(&grabs)))
+        .merge(downloads::routes(grabs))
         .merge(titles::routes(tmdb))
         // Only a home network server can lack an account, and so make one.
         .route("/api/v1/account", post(create_account))

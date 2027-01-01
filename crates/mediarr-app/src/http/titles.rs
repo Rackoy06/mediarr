@@ -22,13 +22,14 @@ use super::{
 use crate::{
     outbound::{self, MAX_QUERY},
     signin::SignIn,
-    tmdb::{Error, Kind, Tmdb},
+    tmdb::{self, Error, Kind, Tmdb},
 };
 
 pub(super) fn routes(tmdb: Arc<Tmdb>) -> Router<Arc<SignIn>> {
     let shared = || Arc::clone(&tmdb);
     let (seen, saved, removed) = (shared(), shared(), shared());
     let (searched, shown, listed, pictured) = (shared(), shared(), shared(), shared());
+    let popular = shared();
     Router::new()
         .route(
             "/api/v1/metadata",
@@ -39,6 +40,10 @@ pub(super) fn routes(tmdb: Arc<Tmdb>) -> Router<Arc<SignIn>> {
         .route(
             "/api/v1/titles",
             post(move |state, request| search(state, request, Arc::clone(&searched))),
+        )
+        .route(
+            "/api/v1/titles/trending",
+            get(move |state, headers| trending(state, headers, Arc::clone(&popular))),
         )
         .route(
             "/api/v1/titles/show/{id}",
@@ -334,6 +339,10 @@ pub(super) async fn search(
     if let Err(error) = session(&state, &parts.headers) {
         return error.into_response();
     }
+    titles(found)
+}
+
+fn titles(found: Result<Vec<tmdb::Title>, Error>) -> Response {
     match found {
         Ok(found) => {
             let titles = found
@@ -355,6 +364,35 @@ pub(super) async fn search(
         }
         Err(problem) => failed(problem),
     }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get, path = "/api/v1/titles/trending",
+    description = "What TMDB lists as trending this week.",
+    security(("session" = [])),
+    responses(
+        (status = 200, description = "What TMDB lists", body = Titles),
+        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
+        (status = 409, description = "Error: metadata_not_set, search_busy", body = ErrorEnvelope),
+        (status = 429, description = "Error: search_waiting", body = ErrorEnvelope),
+        (status = 502, description = "Error: metadata_unreachable, metadata_refused, metadata_failed", body = ErrorEnvelope),
+        (status = 504, description = "Error: search_timed_out", body = ErrorEnvelope),
+    ),
+))]
+pub(super) async fn trending(
+    State(state): State<Arc<SignIn>>,
+    headers: HeaderMap,
+    tmdb: Arc<Tmdb>,
+) -> Response {
+    if let Err(error) = session(&state, &headers) {
+        return error.into_response();
+    }
+    let found = tmdb.trending().await;
+    if let Err(error) = session(&state, &headers) {
+        return error.into_response();
+    }
+    titles(found)
 }
 
 #[cfg_attr(test, utoipa::path(

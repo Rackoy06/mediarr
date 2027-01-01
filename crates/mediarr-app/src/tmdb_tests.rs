@@ -67,10 +67,15 @@ async fn a_token_is_saved_only_once_accepted_and_films_and_shows_are_found() {
     assert!(!directory.path().join(FILE).exists());
     assert!(!tmdb.configured());
 
-    let (url, served) = server(vec![("200 OK", r#"{"success":true}"#), ("200 OK", FOUND)]);
+    let (url, served) = server(vec![
+        ("200 OK", r#"{"success":true}"#),
+        ("200 OK", FOUND),
+        ("200 OK", FOUND),
+    ]);
     let tmdb = under_test(directory.path(), &url);
     tmdb.connect(token()).await.unwrap();
     let found = tmdb.search("same name").await.unwrap();
+    assert_eq!(tmdb.trending().await.unwrap(), found);
     let sent = served.join().unwrap();
     assert!(sent[0].starts_with("GET /3/authentication HTTP/1.1\r\n"));
     assert!(sent[1].starts_with(

@@ -73,6 +73,7 @@ beforeEach(() => {
     "GET /api/v1/setup": [overview("defaults")],
     "GET /api/v1/prowlarr": [json(200, { url: null })],
     "GET /api/v1/metadata": [json(200, { configured: false })],
+    "GET /api/v1/downloader": [json(200, { url: null, category: "" })],
     "GET /api/v1/system": [details(5)],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
@@ -307,6 +308,7 @@ describe("signed in", () => {
   /** A reload of the list whose answer arrives when the test says. */
   async function slowReload() {
     await signedIn();
+    await visit("System");
     let respond: (response: Response) => void = () => undefined;
     replies["GET /api/v1/modules"] = [
       () => new Promise((resolve) => (respond = resolve)),
@@ -363,6 +365,7 @@ describe("signed in", () => {
 
   it("returns to the form when the session has ended", async () => {
     await signedIn();
+    await visit("System");
     replies["GET /api/v1/modules"] = [signedOut];
     await fireEvent.click(button("Reload list"));
     await shows("Your session has ended.");
@@ -983,6 +986,7 @@ describe("titles", () => {
     size: "1024",
     seeders: 3,
     age_days: 1,
+    id: null,
   };
   const title = (kind: string, id: number, anime = false) => ({
     kind,
@@ -1010,6 +1014,7 @@ describe("titles", () => {
 
   it("finds films and shows together, and releases only when asked", async () => {
     replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["GET /api/v1/titles/trending"] = [json(200, { titles: [] })];
     replies["POST /api/v1/titles"] = [
       json(200, { titles: [title("movie", 1), title("show", 1, true)] }),
     ];
@@ -1039,6 +1044,14 @@ describe("titles", () => {
     );
     await screen.findByRole("list", { name: "Episodes" });
     expect(calls()).not.toContain("POST /api/v1/search");
+    await fireEvent.click(button("Find whole season 1"));
+    await shows("1 release.");
+    expect(
+      request.mock.calls.find(
+        ([path]) => String(path) === "/api/v1/search",
+      )?.[1]?.body,
+    ).toBe(JSON.stringify({ query: "Same <b>Name</b> S01" }));
+    request.mockClear();
     await fireEvent.click(button("Find releases of episode 2"));
     await shows("Show S01E02 1080p");
     const sent = request.mock.calls.find(
@@ -1049,6 +1062,7 @@ describe("titles", () => {
 
   it("says to connect Prowlarr when releases cannot be asked for", async () => {
     replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["GET /api/v1/titles/trending"] = [json(200, { titles: [] })];
     replies["POST /api/v1/titles"] = [
       json(200, { titles: [title("movie", 1)] }),
     ];
@@ -1066,6 +1080,62 @@ describe("titles", () => {
     );
     await fireEvent.click(button("Find releases"));
     await shows("Connect Prowlarr first.");
+  });
+});
+
+describe("downloading", () => {
+  beforeEach(() => (replies["GET /api/v1/session"] = [account]));
+
+  const found = {
+    title: "A release",
+    indexer: "Mine",
+    size: null,
+    seeders: null,
+    age_days: null,
+    id: "abc",
+  };
+
+  it("connects qBittorrent, keeping no copy of the password", async () => {
+    replies["POST /api/v1/downloader"] = [
+      json(200, { url: "http://qbit:8080", category: "" }),
+    ];
+    render(App);
+    await visit("Releases");
+    const type = (label: string, value: string) =>
+      fireEvent.input(screen.getByLabelText(label), { target: { value } });
+    await waitFor(() => screen.getByLabelText("qBittorrent address"));
+    await type("qBittorrent address", "http://qbit:8080");
+    await type("User name", "admin");
+    await type("Password", "canary-password");
+    await fireEvent.submit(
+      screen.getByLabelText("Password").closest("form") as HTMLFormElement,
+    );
+    await shows("qBittorrent is connected.");
+    expect(document.body.innerHTML).not.toContain("canary-password");
+  });
+
+  it("sends a release only once confirmed", async () => {
+    replies["GET /api/v1/prowlarr"] = [json(200, { url: "http://p:9696" })];
+    replies["POST /api/v1/search"] = [json(200, { releases: [found] })];
+    replies["POST /api/v1/downloads"] = [json(200, { outcome: "added" })];
+    render(App);
+    await visit("Releases");
+    const input = await screen.findByLabelText("Film or show");
+    await fireEvent.input(input, { target: { value: "x" } });
+    await fireEvent.submit(input.closest("form") as HTMLFormElement);
+    const start = await screen.findByRole("button", {
+      name: "Download A release",
+    });
+    await fireEvent.click(start);
+    await fireEvent.click(button("Cancel"));
+    expect(calls()).not.toContain("POST /api/v1/downloads");
+    await fireEvent.click(button("Download A release"));
+    await fireEvent.click(button("Confirm: send to qBittorrent"));
+    await shows("Added to qBittorrent.");
+    const sent = request.mock.calls.find(
+      ([path]) => String(path) === "/api/v1/downloads",
+    )?.[1]?.body as string;
+    expect(JSON.parse(sent)).toEqual({ id: "abc" });
   });
 });
 

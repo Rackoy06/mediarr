@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use crate::{
     outbound::{self, Client, Endpoint, encoded},
     secretfile::{self, Failed},
+    torrent,
     torznab::ParseError,
 };
 
@@ -44,6 +45,43 @@ struct Stored {
     api_key: String,
 }
 
+/// Where a release can be had from, through the connection that listed it. Never shown.
+#[derive(Clone)]
+pub struct Link {
+    via: Arc<Connected>,
+    to: To,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum To {
+    Magnet(String),
+    /// A download route of this Prowlarr, below its address.
+    Route(String),
+}
+
+impl PartialEq for Link {
+    fn eq(&self, other: &Self) -> bool {
+        self.to == other.to
+    }
+}
+
+impl Eq for Link {}
+
+impl fmt::Debug for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Link")
+    }
+}
+
+/// Why a release's link gave no torrent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fetch {
+    /// Prowlarr has been connected again since.
+    Gone,
+    Prowlarr(Error),
+    Torrent(torrent::Error),
+}
+
 struct Connected {
     url: String,
     endpoint: Endpoint,
@@ -57,10 +95,16 @@ pub struct Release {
     pub size: Option<u64>,
     pub seeders: Option<u32>,
     pub age_days: Option<u32>,
+    /// `None` where there is nothing a torrent client could take.
+    pub link: Option<Link>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Listed {
+    protocol: Option<String>,
+    download_url: Option<String>,
+    magnet_url: Option<String>,
     title: Option<String>,
     indexer: Option<String>,
     size: Option<i64>,
@@ -277,18 +321,90 @@ impl Prowlarr {
             "/api/v1/search?type=search&limit=100&query={}",
             encoded(text)
         );
-        let mut found = self
+        let listed = self
             .client()
             .await?
             .json(&connected.endpoint, target, releases)
             .await
             .map_err(Error::Outbound)?;
+        let mut found: Vec<Release> = listed
+            .into_iter()
+            .map(|(mut release, sources)| {
+                release.link = sources.and_then(|sources| link(&connected, sources));
+                release
+            })
+            .collect();
         found.retain(|release| {
             !connected.endpoint.echoes_key(&release.title)
                 && !connected.endpoint.echoes_key(&release.indexer)
         });
         Ok(found)
     }
+}
+
+impl Prowlarr {
+    /// The torrent behind a release, read and rebuilt.
+    pub async fn fetch(&self, link: &Link) -> Result<torrent::Prepared, Fetch> {
+        let current = self.current().clone();
+        if !current.is_some_and(|current| Arc::ptr_eq(&current, &link.via)) {
+            return Err(Fetch::Gone);
+        }
+        let found = match &link.to {
+            To::Magnet(text) => torrent::magnet(text),
+            To::Route(route) => self
+                .client()
+                .await
+                .map_err(Fetch::Prowlarr)?
+                .json(&link.via.endpoint, route.clone(), |body| {
+                    Ok(match std::str::from_utf8(body) {
+                        Ok(text) if text.starts_with("magnet:") => torrent::magnet(text),
+                        _ => torrent::file(body),
+                    })
+                })
+                .await
+                .map_err(|error| Fetch::Prowlarr(Error::Outbound(error)))?,
+        };
+        found.map_err(Fetch::Torrent)
+    }
+}
+
+/// `url` as a download route of the Prowlarr at `base`: `/{indexer}/download?...`.
+fn route(base: &str, url: &str) -> Option<String> {
+    let rest = url.strip_prefix(base)?.strip_prefix('/')?;
+    let (number, query) = rest.split_once("/download?")?;
+    (!number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && rest.len() <= 8192
+        && query
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'#'))
+    .then(|| format!("/{rest}"))
+}
+
+/// A magnet is preferred; otherwise only Prowlarr's own download route will do.
+fn link(connected: &Arc<Connected>, sources: Sources) -> Option<Link> {
+    let all = [sources.magnet, sources.download];
+    let magnet = all
+        .iter()
+        .flatten()
+        .find(|url| url.starts_with("magnet:"))
+        .cloned()
+        .map(To::Magnet);
+    let to = magnet.or_else(|| {
+        all.iter()
+            .flatten()
+            .find_map(|url| route(&connected.url, url))
+            .map(To::Route)
+    })?;
+    Some(Link {
+        via: Arc::clone(connected),
+        to,
+    })
+}
+
+struct Sources {
+    magnet: Option<String>,
+    download: Option<String>,
 }
 
 /// Text that is safe to show: no control characters, no longer than `most`.
@@ -306,27 +422,35 @@ fn shown(text: Option<String>, most: usize) -> String {
     clean.trim().to_owned()
 }
 
-/// The best seeded first, of those that have a title.
-fn releases(body: &[u8]) -> Result<Vec<Release>, ParseError> {
+/// The best seeded first, of those that have a title. A torrent keeps its addresses.
+fn releases(body: &[u8]) -> Result<Vec<(Release, Option<Sources>)>, ParseError> {
     let listed: Vec<Listed> = serde_json::from_slice(body).map_err(|_| ParseError::Unexpected)?;
-    let mut found: Vec<Release> = listed
+    let mut found: Vec<(Release, Option<Sources>)> = listed
         .into_iter()
         .filter_map(|release| {
             let title = shown(release.title, MAX_TITLE);
-            (!title.is_empty()).then(|| Release {
-                title,
-                indexer: shown(release.indexer, 100),
-                size: release.size.and_then(|size| u64::try_from(size).ok()),
-                seeders: release.seeders.and_then(|count| u32::try_from(count).ok()),
-                age_days: release.age.and_then(|age| u32::try_from(age).ok()),
+            let sources = (release.protocol.as_deref() == Some("torrent")).then_some(Sources {
+                magnet: release.magnet_url,
+                download: release.download_url,
+            });
+            (!title.is_empty()).then(|| {
+                let shown = Release {
+                    title,
+                    indexer: shown(release.indexer, 100),
+                    size: release.size.and_then(|size| u64::try_from(size).ok()),
+                    seeders: release.seeders.and_then(|count| u32::try_from(count).ok()),
+                    age_days: release.age.and_then(|age| u32::try_from(age).ok()),
+                    link: None,
+                };
+                (shown, sources)
             })
         })
         .collect();
-    found.sort_by_key(|release| std::cmp::Reverse(release.seeders));
+    found.sort_by_key(|(release, _)| std::cmp::Reverse(release.seeders));
     found.truncate(MAX_RELEASES);
     Ok(found)
 }
 
 #[cfg(test)]
 #[path = "prowlarr_tests.rs"]
-mod tests;
+pub(crate) mod tests;

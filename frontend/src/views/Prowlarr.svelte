@@ -193,7 +193,7 @@
   </div>
 
   {#if releases}
-    <Releases {releases} />
+    <Releases {releases} {onsignedout} />
   {/if}
 
   {#if connected && !editing}

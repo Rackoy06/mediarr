@@ -16,9 +16,9 @@ use std::{
     time::Duration,
 };
 
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper::{
-    Request, Response, StatusCode,
+    Method, Request, Response, StatusCode,
     body::{Bytes, Incoming},
     client::conn::http1,
     header,
@@ -83,6 +83,21 @@ impl std::fmt::Display for EndpointError {
 
 impl std::error::Error for EndpointError {}
 
+/// A request made with [`Client::call`]. A body makes it a `POST`.
+pub(crate) struct Call {
+    /// A fixed API path with its already encoded query.
+    pub target: String,
+    pub cookie: Option<Zeroizing<String>>,
+    /// The content type and the bytes.
+    pub body: Option<(String, Vec<u8>)>,
+}
+
+pub(crate) struct Reply {
+    pub status: u16,
+    pub cookies: Vec<String>,
+    pub body: Vec<u8>,
+}
+
 /// One configured indexer. It cannot be printed, because it may hold a key.
 pub struct Endpoint {
     tls: bool,
@@ -113,6 +128,8 @@ enum Api {
     Bearer,
     /// As above, for pictures and without a key. One that is missing starts no wait.
     Images,
+    /// A service asked through [`Client::call`], which signs in for itself.
+    Session,
 }
 
 #[derive(Default)]
@@ -144,6 +161,18 @@ impl Endpoint {
         endpoint.path = endpoint.path.trim_end_matches('/').to_owned();
         endpoint.api = Api::Prowlarr;
         endpoint.limit = MAX_PROWLARR_BYTES;
+        Ok(endpoint)
+    }
+
+    /// A service on the operator's network that signs in, such as a download client.
+    /// Plain `http` may reach a private address only; `https` also a public one.
+    pub(crate) fn session(url: &str) -> Result<Self, EndpointError> {
+        let mut endpoint = Self::parsed(url, Network::Private, None)?;
+        if endpoint.tls {
+            endpoint.network = Network::Reachable;
+        }
+        endpoint.path = endpoint.path.trim_end_matches('/').to_owned();
+        endpoint.api = Api::Session;
         Ok(endpoint)
     }
 
@@ -385,6 +414,75 @@ impl Client {
         client
     }
 
+    /// One request with a method, body and cookie of the caller's choosing, to a service
+    /// that signs in. The caller reads the status; nothing is followed or repeated.
+    pub(crate) async fn call(&self, endpoint: &Endpoint, call: Call) -> Result<Reply, Error> {
+        let turn = Arc::clone(&endpoint.turn)
+            .try_acquire_owned()
+            .map_err(|_| Error::Busy)?;
+        let slot = Arc::clone(&self.requests)
+            .try_acquire_owned()
+            .map_err(|_| Error::Busy)?;
+        let permits: Permits = Arc::new((turn, slot));
+        let exchange = async {
+            let (mut sender, connection) =
+                tokio::time::timeout(self.deadlines.connect, self.connect(endpoint, &permits))
+                    .await
+                    .map_err(|_| Error::Timeout)??;
+            let method = if call.body.is_some() {
+                Method::POST
+            } else {
+                Method::GET
+            };
+            let scheme = if endpoint.tls { "https" } else { "http" };
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("{}{}", endpoint.path, call.target))
+                .header(header::HOST, &endpoint.authority)
+                .header(header::USER_AGENT, "Mediarr")
+                .header(
+                    header::REFERER,
+                    format!("{scheme}://{}", endpoint.authority),
+                )
+                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::CONNECTION, "close");
+            if let Some((kind, _)) = &call.body {
+                request = request.header(header::CONTENT_TYPE, kind);
+            }
+            if let Some(cookie) = &call.cookie {
+                let mut value =
+                    header::HeaderValue::from_str(cookie).map_err(|_| Error::Protocol)?;
+                value.set_sensitive(true);
+                request = request.header(header::COOKIE, value);
+            }
+            let body = call.body.map(|(_, body)| body).unwrap_or_default();
+            let request = request
+                .body(Full::new(Bytes::from(body)))
+                .map_err(|_| Error::Protocol)?;
+            let response = sender
+                .send_request(request)
+                .await
+                .map_err(|_| Error::Protocol)?;
+            let status = response.status().as_u16();
+            let cookies = response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .filter_map(|value| value.to_str().ok().map(str::to_owned))
+                .collect();
+            let body = read(response.into_body(), endpoint.limit).await?;
+            drop(connection);
+            Ok(Reply {
+                status,
+                cookies,
+                body,
+            })
+        };
+        tokio::time::timeout(self.deadlines.whole, exchange)
+            .await
+            .map_err(|_| Error::Timeout)?
+    }
+
     /// `target` is a fixed API path with its already encoded query.
     pub(crate) async fn json<T: Send + 'static>(
         &self,
@@ -466,7 +564,7 @@ impl Client {
                 let parser = tokio::task::spawn_blocking(move || {
                     let parsed = parse(&body);
                     drop(held);
-                    match (status == StatusCode::OK, parsed) {
+                    match (status == StatusCode::OK || status.is_redirection(), parsed) {
                         (true, parsed) => parsed.map_err(Error::Reply),
                         (false, Err(error @ ParseError::Indexer(_))) => Err(Error::Reply(error)),
                         (false, _) => Err(Error::Status(status.as_u16())),
@@ -525,6 +623,13 @@ impl Client {
             return Err(Error::TooLarge);
         }
         if status.is_redirection() {
+            // Prowlarr may answer a download with a magnet link. Nothing is followed.
+            if endpoint.api == Api::Prowlarr
+                && let Some(to) = headers.get(header::LOCATION)
+                && to.as_bytes().starts_with(b"magnet:")
+            {
+                return Ok((status, to.as_bytes().to_vec()));
+            }
             return Err(Error::Redirect(status.as_u16()));
         }
         if matches!(status.as_u16(), 401 | 403) {
@@ -560,7 +665,7 @@ impl Client {
         &self,
         endpoint: &Endpoint,
         permits: &Permits,
-    ) -> Result<(http1::SendRequest<Empty<Bytes>>, Connection), Error> {
+    ) -> Result<(http1::SendRequest<Full<Bytes>>, Connection), Error> {
         let lookup = (self.resolve)(endpoint.host.clone(), endpoint.port);
         let held = Arc::clone(permits);
         // The system's lookup cannot be interrupted, so it keeps the permits until done.
@@ -650,7 +755,7 @@ impl Default for Client {
     }
 }
 
-async fn handshake<S>(stream: S) -> Result<(http1::SendRequest<Empty<Bytes>>, Connection), Error>
+async fn handshake<S>(stream: S) -> Result<(http1::SendRequest<Full<Bytes>>, Connection), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -668,7 +773,7 @@ where
 }
 
 async fn send(
-    mut sender: http1::SendRequest<Empty<Bytes>>,
+    mut sender: http1::SendRequest<Full<Bytes>>,
     endpoint: &Endpoint,
     query: &str,
 ) -> Result<Response<Incoming>, Error> {
@@ -692,11 +797,12 @@ async fn send(
                 Api::Torznab => "application/rss+xml, application/xml, text/xml",
                 Api::Prowlarr | Api::Bearer => "application/json",
                 Api::Images => "image/jpeg, image/png",
+                Api::Session => "application/json, text/plain",
             },
         )
         .header(header::ACCEPT_ENCODING, "identity")
         .header(header::CONNECTION, "close")
-        .body(Empty::new())
+        .body(Full::new(Bytes::new()))
         .map_err(|_| Error::Protocol)?;
     if let Some(key) = &endpoint.key
         && endpoint.api != Api::Torznab

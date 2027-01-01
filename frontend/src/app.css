@@ -6,6 +6,8 @@
   --accent: #6337a1;
   --on-accent: #ffffff;
   --danger: #a3264f;
+  --surface: #ffffff;
+  --line: #e2dcee;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,6 +18,8 @@
     --accent: #c6a4ff;
     --on-accent: #23143a;
     --danger: #ff9bae;
+    --surface: #201a2b;
+    --line: #352c45;
   }
 }
 

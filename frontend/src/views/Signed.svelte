@@ -6,6 +6,7 @@
     type Module,
     type SetupModule,
   } from "../api/session";
+  import Downloader from "./Downloader.svelte";
   import Prowlarr from "./Prowlarr.svelte";
   import Search from "./Search.svelte";
   import Setup from "./Setup.svelte";
@@ -79,99 +80,171 @@
   });
 </script>
 
-<h2 bind:this={heading} tabindex="-1">Signed in as {username}</h2>
-
-<div role="alert">
-  {#if problem}
-    <p class="problem">{problem}</p>
-  {/if}
-</div>
-
 <div class="signed">
-  <nav aria-label="Pages">
-    {#each pages as name (name)}
+  <aside>
+    <nav aria-label="Pages">
+      {#each pages as name (name)}
+        <button
+          type="button"
+          aria-current={page === name ? "page" : undefined}
+          onclick={() => (page = name)}
+        >
+          {name}
+        </button>
+      {/each}
+    </nav>
+    <div class="account">
+      <h2 bind:this={heading} tabindex="-1">Signed in as {username}</h2>
       <button
         type="button"
         class="secondary"
-        aria-current={page === name ? "page" : undefined}
-        onclick={() => (page = name)}
+        aria-disabled={leaving}
+        onclick={() => void leave()}
       >
-        {name}
+        {leaving ? "Signing out…" : "Sign out"}
       </button>
-    {/each}
-  </nav>
+    </div>
+  </aside>
 
-  <div hidden={page !== "Titles"}>
-    <Titles {leaving} {onsignedout} />
+  <div class="content">
+    <div role="alert">
+      {#if problem}
+        <p class="problem">{problem}</p>
+      {/if}
+    </div>
+
+    <div hidden={page !== "Titles"}>
+      <Titles {leaving} {onsignedout} />
+    </div>
+
+    <div class="cards" hidden={page !== "Releases"}>
+      {#if searchable}
+        <Search {leaving} {onsignedout} />
+      {/if}
+      <Prowlarr {leaving} {onsignedout} />
+      <Downloader {leaving} {onsignedout} />
+    </div>
+
+    <div class="cards" hidden={page !== "System"}>
+      <Setup {leaving} {onsignedout} onloaded={found} />
+      <System {leaving} {onsignedout} />
+      <section aria-label="Module list">
+        <h3 id="modules">Modules</h3>
+        {#if modules}
+          <ul aria-labelledby="modules" aria-busy={loading}>
+            {#each modules as module (module.id)}
+              <li>
+                <span>{module.name}</span>
+                <span class="state">
+                  {module.status === "test_fixture"
+                    ? "test fixture only"
+                    : module.status}
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {:else if loading}
+          <p role="status">Loading the module list…</p>
+        {/if}
+        <button
+          type="button"
+          class="secondary"
+          aria-disabled={loading || leaving}
+          onclick={() => void load()}
+        >
+          Reload list
+        </button>
+      </section>
+    </div>
   </div>
-
-  <div hidden={page !== "Releases"}>
-    {#if searchable}
-      <Search {leaving} {onsignedout} />
-    {/if}
-    <Prowlarr {leaving} {onsignedout} />
-  </div>
-
-  <div hidden={page !== "System"}>
-    <Setup {leaving} {onsignedout} onloaded={found} />
-    <System {leaving} {onsignedout} />
-    <h3 id="modules">Modules</h3>
-    {#if modules}
-      <ul aria-labelledby="modules" aria-busy={loading}>
-        {#each modules as module (module.id)}
-          <li>
-            <span>{module.name}</span>
-            <span class="state">
-              {module.status === "test_fixture"
-                ? "test fixture only"
-                : module.status}
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {:else if loading}
-      <p role="status">Loading the module list…</p>
-    {/if}
-  </div>
-</div>
-
-<div class="actions">
-  <button
-    type="button"
-    class="secondary"
-    aria-disabled={loading || leaving}
-    onclick={() => void load()}
-  >
-    Reload list
-  </button>
-  <button type="button" aria-disabled={leaving} onclick={() => void leave()}>
-    {leaving ? "Signing out…" : "Sign out"}
-  </button>
 </div>
 
 <style>
-  /* The signed-in pages have posters and lists, and want the width. */
+  /* The signed-in pages use the whole window. */
   :global(main:has(.signed)) {
-    max-width: 72rem;
-    padding-top: 2rem;
+    max-width: none;
+    padding: 0;
+  }
+
+  :global(main:has(.signed) .brand) {
+    margin: 0;
+    padding: 0.85rem 1.25rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    font-size: 1.4rem;
+  }
+
+  .signed {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    min-height: calc(100vh - 7rem);
+  }
+
+  aside {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding: 1rem 0.75rem;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
   }
 
   nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 1rem;
-    border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
-    padding-bottom: 0.75rem;
+    flex-direction: column;
+    gap: 0.25rem;
   }
 
   nav button {
     margin: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
   }
 
   nav button[aria-current="page"] {
     background: var(--accent);
     color: var(--on-accent);
+  }
+
+  .account {
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .account h2 {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 400;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .account button {
+    width: 100%;
+    margin-top: 0.5rem;
+  }
+
+  .content {
+    padding: 1.25rem clamp(1rem, 3vw, 2.5rem) 2rem;
+  }
+
+  .content :global(h3) {
+    margin-top: 0;
+  }
+
+  .cards:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .cards > :global(section) {
+    padding: 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
   }
 
   ul {
@@ -185,23 +258,48 @@
     justify-content: space-between;
     gap: 1rem;
     padding: 0.5rem 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+    border-bottom: 1px solid var(--line);
   }
 
   .state {
     color: var(--muted);
   }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 1rem;
-  }
-
   .problem {
-    margin-top: 1.25rem;
+    margin-bottom: 1rem;
     padding-left: 0.75rem;
     border-left: 4px solid var(--danger);
     color: var(--text);
+  }
+
+  @media (max-width: 40rem) {
+    .signed {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+
+    aside {
+      gap: 0.75rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    nav {
+      flex-direction: row;
+    }
+
+    .account {
+      padding-top: 0;
+      border-top: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .account button {
+      width: auto;
+      margin: 0;
+    }
   }
 </style>

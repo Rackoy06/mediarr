@@ -87,6 +87,9 @@ export const forgetToken = () =>
 export const searchTitles = (query: string, signal: AbortSignal) =>
   ask("/api/v1/titles", post({ query }, signal), list<Title>("titles"));
 
+export const trendingTitles = () =>
+  ask("/api/v1/titles/trending", {}, list<Title>("titles"));
+
 export const seasonsOf = (show: number) =>
   ask(`/api/v1/titles/show/${show}`, {}, list<Season>("seasons"));
 

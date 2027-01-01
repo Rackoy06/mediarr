@@ -1,11 +1,35 @@
 <script lang="ts">
+  import { download } from "../api/downloads";
   import type { Release } from "../api/prowlarr";
 
   interface Props {
     releases: Release[];
+    onsignedout: (notice: string) => void;
   }
 
-  let { releases }: Props = $props();
+  let { releases, onsignedout }: Props = $props();
+
+  /** The release waiting to be confirmed. */
+  let asking = $state<string | null>(null);
+  /** What became of each one sent, or being sent. */
+  let said = $state<Record<string, string>>({});
+
+  async function send(id: string | null) {
+    if (id === null) return;
+    asking = null;
+    said[id] = "Sending to qBittorrent…";
+    const reply = await download(id);
+    if (reply.kind === "ok") {
+      said[id] =
+        reply.value === "added"
+          ? "Added to qBittorrent."
+          : "qBittorrent already has it.";
+    } else if (reply.kind === "ended") {
+      onsignedout("Your session has ended. Sign in again.");
+    } else {
+      said[id] = reply.message;
+    }
+  }
 
   function size(bytes: string): string {
     let value = Number(bytes);
@@ -31,10 +55,39 @@
 </script>
 
 <ul aria-label="Releases">
-  {#each releases as release, index (index)}
+  {#each releases as release, index (release.id ?? index)}
     <li>
       <span>{release.title}</span>
       <span class="details">{details(release)}</span>
+      {#if release.id !== null}
+        {#if said[release.id]}
+          <span role="status">{said[release.id]}</span>
+        {:else if asking === release.id}
+          <div class="actions">
+            <button type="button" onclick={() => void send(release.id)}>
+              Confirm: send to qBittorrent
+            </button>
+            <button
+              type="button"
+              class="secondary"
+              onclick={() => (asking = null)}
+            >
+              Cancel
+            </button>
+          </div>
+        {:else}
+          <div class="actions">
+            <button
+              type="button"
+              class="secondary"
+              aria-label={`Download ${release.title}`}
+              onclick={() => (asking = release.id)}
+            >
+              Download
+            </button>
+          </div>
+        {/if}
+      {/if}
     </li>
   {/each}
 </ul>
@@ -59,5 +112,15 @@
   .details {
     color: var(--muted);
     font-size: 0.9rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.75rem;
+  }
+
+  .actions button {
+    margin-top: 0.5rem;
   }
 </style>

@@ -20,13 +20,14 @@ use super::{
     sign_in::{INVALID_REQUEST, error, read, session},
 };
 use crate::{
+    downloads::Downloads,
     outbound::{self, MAX_QUERY},
     prowlarr::{Error, Prowlarr},
     signin::SignIn,
 };
 
 /// The routes need the sign-in as state, and share one connection.
-pub(super) fn routes(prowlarr: Arc<Prowlarr>) -> Router<Arc<SignIn>> {
+pub(super) fn routes(prowlarr: Arc<Prowlarr>, downloads: Arc<Downloads>) -> Router<Arc<SignIn>> {
     let (seen, saved, removed, searched) = (
         Arc::clone(&prowlarr),
         Arc::clone(&prowlarr),
@@ -42,7 +43,14 @@ pub(super) fn routes(prowlarr: Arc<Prowlarr>) -> Router<Arc<SignIn>> {
         )
         .route(
             "/api/v1/search",
-            post(move |state, request| search(state, request, Arc::clone(&searched))),
+            post(move |state, request| {
+                search(
+                    state,
+                    request,
+                    Arc::clone(&searched),
+                    Arc::clone(&downloads),
+                )
+            }),
         )
 }
 
@@ -98,6 +106,9 @@ struct Release {
     seeders: Option<u32>,
     #[cfg_attr(test, schema(required = true))]
     age_days: Option<u32>,
+    /// To send it to the download client. Null where that cannot be done.
+    #[cfg_attr(test, schema(required = true))]
+    id: Option<String>,
 }
 
 fn failed(problem: Error) -> Response {
@@ -284,6 +295,7 @@ pub(super) async fn search(
     State(state): State<Arc<SignIn>>,
     request: Request,
     prowlarr: Arc<Prowlarr>,
+    downloads: Arc<Downloads>,
 ) -> Response {
     let (parts, body) = request.into_parts();
     let headers: HeaderMap = parts.headers;
@@ -303,9 +315,10 @@ pub(super) async fn search(
     }
     let found = prowlarr.search(text).await;
     // Signing out while it ran withholds the answer.
-    if let Err(error) = session(&state, &headers) {
-        return error.into_response();
-    }
+    let token = match session(&state, &headers) {
+        Ok(token) => token,
+        Err(error) => return error.into_response(),
+    };
     match found {
         Ok(found) => {
             let releases = found
@@ -316,6 +329,7 @@ pub(super) async fn search(
                     size: release.size.map(|size| size.to_string()),
                     seeders: release.seeders,
                     age_days: release.age_days,
+                    id: release.link.and_then(|link| downloads.offer(token, link)),
                 })
                 .collect();
             (no_store(), Json(Results { releases })).into_response()

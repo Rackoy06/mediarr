@@ -26,6 +26,11 @@ pub(crate) enum Failed {
 /// Only a regular file of one name that no other user can read is believed. `None` where
 /// there is none.
 pub(crate) fn load<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    load_up_to(path, MAX_FILE)
+}
+
+/// [`load`] for a file allowed to be larger.
+pub(crate) fn load_up_to<T: DeserializeOwned>(path: &Path, most: u64) -> io::Result<Option<T>> {
     let mut options = fs::File::options();
     options.read(true);
     // The open file is what is examined, and a link is not followed to it.
@@ -40,14 +45,13 @@ pub(crate) fn load<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
         Err(error) => return Err(error),
     };
     let found = file.metadata()?;
-    if !storage::is_unlinked_file(&found) || !storage::owner_only(&found) || found.len() > MAX_FILE
-    {
+    if !storage::is_unlinked_file(&found) || !storage::owner_only(&found) || found.len() > most {
         return Err(io::Error::other(
             "it is not a private file of the expected size",
         ));
     }
     let mut text = Zeroizing::new(String::new());
-    file.take(MAX_FILE).read_to_string(&mut text)?;
+    file.take(most).read_to_string(&mut text)?;
     // The parser's own message could repeat the file.
     serde_json::from_str(&text)
         .map(Some)
