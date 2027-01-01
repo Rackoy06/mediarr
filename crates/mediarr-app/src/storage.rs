@@ -125,7 +125,7 @@ impl fmt::Display for StorageError {
             ),
             Self::NotPrivate(what) => write!(
                 f,
-                "Other users can reach {what}, so no password will be stored. With Mediarr stopped, run chmod 700 on the configuration directory and chmod 600 on {DATABASE_FILE} and any mediarr.db-wal and mediarr.db-shm, then try again. Nothing was changed."
+                "Other users can reach {what}, so no password will be stored. With Mediarr stopped, run chmod 700 on the configuration directory and chmod 600 on {DATABASE_FILE} and any mediarr.db-wal and mediarr.db-shm, then try again. In a container the directory is the folder mounted at /config; a TrueNAS access list can block the change. Removing MEDIARR_SIGNIN runs the status page meanwhile. The database was not changed."
             ),
             Self::Unrecognized(why) => write!(
                 f,
@@ -321,7 +321,23 @@ fn open_checked(
     private: Option<AccessRule>,
     upgrade: Upgrade,
 ) -> Result<Store, StorageError> {
+    open_repairing(directory, migrations, private, upgrade, None)
+}
+
+/// [`open_checked`], first repairing permissions under the same lock where asked to.
+fn open_repairing(
+    directory: &Path,
+    migrations: &[Migration],
+    private: Option<AccessRule>,
+    upgrade: Upgrade,
+    chmod: Option<Chmod>,
+) -> Result<Store, StorageError> {
     let lock = lock(directory)?;
+    if let Some(chmod) = chmod {
+        // Nothing is touched in a directory laid out in a way that would be refused.
+        check_layout(&directory.join(DATABASE_FILE))?;
+        repair(directory, chmod);
+    }
     if let Some(rule) = private {
         check_private(directory, rule)?;
     }
@@ -527,6 +543,92 @@ pub fn open_private(directory: &Path) -> Result<Store, StorageError> {
 pub fn open_private_current(directory: &Path) -> Result<Store, StorageError> {
     open_checked(directory, MIGRATIONS, Some(owner_only), Upgrade::Refused)
 }
+
+/// For the home network sign-in and the account commands (ADR-017): like [`open_private`],
+/// but first removes group and other access from the directory, database and side files,
+/// since a NAS can leave them open and its owner may have no shell. Refuses as before
+/// where that does not work.
+pub fn open_repaired(directory: &Path) -> Result<Store, StorageError> {
+    let chmod = Some(set_mode as Chmod);
+    open_repairing(
+        directory,
+        MIGRATIONS,
+        Some(owner_only),
+        Upgrade::Allowed,
+        chmod,
+    )
+}
+
+/// Like [`open_repaired`], but refuses instead of upgrading.
+pub fn open_repaired_current(directory: &Path) -> Result<Store, StorageError> {
+    let chmod = Some(set_mode as Chmod);
+    open_repairing(
+        directory,
+        MIGRATIONS,
+        Some(owner_only),
+        Upgrade::Refused,
+        chmod,
+    )
+}
+
+/// Changes the mode of what an open handle refers to.
+type Chmod = fn(&fs::File, u32) -> io::Result<()>;
+
+fn set_mode(handle: &fs::File, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        handle.set_permissions(fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (handle, mode);
+        Ok(())
+    }
+}
+
+/// Closes only what it has opened without following a link and then found to be the
+/// directory itself, or a regular file with one name in it. The kernel refuses another
+/// user's files, as Mediarr does not run as root in its container. Best effort: the
+/// caller's check decides whether it was enough.
+#[cfg(target_os = "linux")]
+fn repair(directory: &Path, chmod: Chmod) {
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    };
+    let open = |path: &Path, flags: i32| {
+        fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | flags)
+            .open(path)
+    };
+    // The owner's own bits stay as they are: nothing becomes writable that was not.
+    let close = |handle: &fs::File, name: &str, expected: fn(&fs::Metadata) -> bool| {
+        let Ok(found) = handle.metadata() else { return };
+        if expected(&found) && !owner_only(&found) {
+            match chmod(handle, found.mode() & 0o7700) {
+                Ok(()) => tracing::info!(name, "closed to other users"),
+                Err(error) => tracing::warn!(name, %error, "could not be closed to other users"),
+            }
+        }
+    };
+    let Ok(pinned) = open(directory, libc::O_DIRECTORY) else {
+        return;
+    };
+    close(&pinned, "the configuration directory", fs::Metadata::is_dir);
+    // The open directory itself, whatever its path names by now.
+    let within = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    for name in [DATABASE_FILE, "mediarr.db-wal", "mediarr.db-shm"] {
+        // Not waiting, should something else have that name.
+        if let Ok(handle) = open(&within.join(name), libc::O_NONBLOCK) {
+            close(&handle, name, |found| found.is_file() && found.nlink() == 1);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn repair(_: &Path, _: Chmod) {}
 
 /// Says whether only the owner has access.
 type AccessRule = fn(&fs::Metadata) -> bool;

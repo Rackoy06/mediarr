@@ -142,6 +142,11 @@ impl fmt::Display for BootstrapError {
 
 impl std::error::Error for BootstrapError {}
 
+/// Whether this is the container image. Doubt counts as not.
+pub fn contained() -> bool {
+    matches!(in_image(), Ok(true))
+}
+
 fn in_image() -> Result<bool, BootstrapError> {
     // Any doubt counts as an error, never as "not the image".
     Ok(cfg!(target_os = "linux") && present(Path::new(IMAGE_FILE))?)

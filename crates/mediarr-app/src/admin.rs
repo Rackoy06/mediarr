@@ -9,6 +9,7 @@ use std::{
 use crossterm::terminal;
 use zeroize::Zeroizing;
 
+use crate::bootstrap;
 use crate::{
     accounts::{self, MAX_INPUT_BYTES, Rejected},
     blocklist::{self, BlocklistError, Coverage},
@@ -311,7 +312,12 @@ pub fn reset_password(directory: &Path) -> Result<Saved, ResetError> {
 }
 
 fn open_for_reset(directory: &Path) -> Result<(Store, Administrator), AdminError> {
-    let store = storage::open_private_current(directory).map_err(AdminError::Storage)?;
+    let store = if bootstrap::contained() {
+        storage::open_repaired_current(directory)
+    } else {
+        storage::open_private_current(directory)
+    }
+    .map_err(AdminError::Storage)?;
     let administrator = store.administrator().map_err(AdminError::Change)?;
     // The name is printed, so it must be one Mediarr could have stored.
     if accounts::username(&administrator.username).as_ref() != Ok(&administrator.username) {
@@ -321,7 +327,12 @@ fn open_for_reset(directory: &Path) -> Result<(Store, Administrator), AdminError
 }
 
 fn open_for_account(directory: &Path) -> Result<Store, AdminError> {
-    let store = storage::open_private(directory).map_err(AdminError::Storage)?;
+    let store = if bootstrap::contained() {
+        storage::open_repaired(directory)
+    } else {
+        storage::open_private(directory)
+    }
+    .map_err(AdminError::Storage)?;
     if store.has_account().map_err(AdminError::Storage)? {
         return Err(AdminError::Create(CreateError::Exists));
     }

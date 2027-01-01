@@ -37,6 +37,13 @@ jobs:
             --tag "$image:${GITHUB_SHA::12}" .
           # Only the commit's tag. `latest` moves after the checks below pass.
           docker push "$image:${GITHUB_SHA::12}"
+      - name: Test the permission repair on Linux, not as root
+        run: |
+          docker build --target build --tag mediarr-build .
+          out=$(docker run --rm --user 1000:1000 -e CARGO_TARGET_DIR=/tmp/target mediarr-build \
+            cargo test --release --locked --package mediarr-app repair_)
+          echo "$out"
+          grep -q 'test result: ok. 4 passed' <<<"$out"
       - name: Pull the pushed image by digest and check it
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}-server"
@@ -84,6 +91,14 @@ jobs:
           test "$(send /api/v1/account "{$account}")" = 200
           test "$(send /api/v1/account "{$account}")" = 409
           first=$(sudo stat -c %i "$config/mediarr.db")
+          # A NAS can leave the folder open to others; Mediarr closes it rather than refusing.
+          compose stop
+          sudo chmod 770 "$config"
+          sudo chmod 660 "$config/mediarr.db"
+          compose start
+          healthy
+          test "$(sudo stat -c %a "$config")" = 700
+          test "$(sudo stat -c %a "$config/mediarr.db")" = 600
           compose restart
           healthy
           compose down

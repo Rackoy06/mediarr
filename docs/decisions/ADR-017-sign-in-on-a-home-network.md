@@ -32,6 +32,12 @@ empty or `off`) the server has no sign-in routes, so an upgrade adds nothing to 
 - **Passwords** keep the 15-character minimum and built-in refusals of ADR-005. A
   `password-blocklist.txt` is used when present but is not required.
 
+- **File permissions.** Changed 1 January 2027 after a TrueNAS install refused to start:
+  in the container, this mode and the account commands remove group and other access from
+  the directory and database files, under the instance lock, on handles opened without
+  following links. Owner bits stay, links are left alone, and where the host will not allow
+  it they still refuse. Tests use POSIX modes; no TrueNAS access list has been tested.
+
 ## Limits
 
 - **Plain HTTP is not private.** Whoever can read the network can read the password and the

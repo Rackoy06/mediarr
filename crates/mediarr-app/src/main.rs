@@ -317,7 +317,10 @@ fn run(new_volume: bool) -> ExitCode {
         }
     }
     // Held until exit: it keeps the database open and other processes out.
-    let opened = if sign_in || network.is_some() {
+    // Permissions are repaired in the container only, where Mediarr is never root.
+    let opened = if network.is_some() && bootstrap::contained() {
+        storage::open_repaired(&config.directory)
+    } else if sign_in || network.is_some() {
         storage::open_private(&config.directory)
     } else {
         storage::open(&config.directory)

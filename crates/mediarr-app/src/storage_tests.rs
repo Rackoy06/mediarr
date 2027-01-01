@@ -1090,3 +1090,83 @@ fn a_permission_error_says_what_to_check() {
     let other = StorageError::Io("open the lock file", std::io::ErrorKind::NotFound);
     assert!(!other.to_string().contains("can write"), "{other}");
 }
+
+/// A database and side file left open to others, as a NAS can leave them.
+#[cfg(target_os = "linux")]
+fn left_open() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = initialized();
+    let set = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(directory.path(), 0o770);
+    set(&directory.path().join(DATABASE_FILE), 0o660);
+    directory
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repair_closes_the_directory_and_database_to_others() {
+    let directory = left_open();
+    open_repaired(directory.path()).unwrap();
+    assert_eq!(mode(directory.path()), 0o700);
+    assert_eq!(mode(&directory.path().join(DATABASE_FILE)), 0o600);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repair_does_not_make_a_read_only_database_writable() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = left_open();
+    let database = directory.path().join(DATABASE_FILE);
+    fs::set_permissions(&database, fs::Permissions::from_mode(0o440)).unwrap();
+    let _ = open_repaired(directory.path());
+    assert_eq!(mode(&database), 0o400);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repair_that_is_denied_refuses_and_leaves_the_database() {
+    let directory = left_open();
+    let before = snapshot(directory.path());
+    let denied: Chmod = |_, _| Err(io::ErrorKind::PermissionDenied.into());
+    let error = open_repairing(
+        directory.path(),
+        MIGRATIONS,
+        Some(owner_only),
+        Upgrade::Allowed,
+        Some(denied),
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(error, StorageError::NotPrivate(_)), "{error}");
+    assert_eq!(mode(&directory.path().join(DATABASE_FILE)), 0o660);
+    assert_eq!(snapshot(directory.path()), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repair_never_follows_or_changes_a_linked_file() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in [DATABASE_FILE, "mediarr.db-wal", "mediarr.db-shm"] {
+        for hard in [false, true] {
+            let directory = left_open();
+            let elsewhere = tempfile::tempdir().unwrap();
+            let target = elsewhere.path().join("unrelated");
+            fs::write(&target, "unrelated").unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+            let path = directory.path().join(name);
+            if name == DATABASE_FILE {
+                fs::remove_file(&path).unwrap();
+            }
+            if hard {
+                fs::hard_link(&target, &path).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+            }
+            assert!(open_repaired(directory.path()).is_err(), "{name} {hard}");
+            assert_eq!(mode(&target), 0o644, "{name} {hard}");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "unrelated");
+        }
+    }
+}
