@@ -536,13 +536,56 @@
         ]
       }
     },
-    "/api/v1/search": {
+    "/api/v1/prowlarr": {
+      "get": {
+        "tags": [
+          "crate::http::prowlarr"
+        ],
+        "operationId": "connection",
+        "responses": {
+          "200": {
+            "description": "The saved address, never the key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "post": {
         "tags": [
-          "crate::http::indexers"
+          "crate::http::prowlarr"
         ],
-        "description": "Asks every indexer that is switched on. Nothing is downloaded or stored.",
-        "operationId": "search",
+        "description": "Asks Prowlarr for its status and saves the address and key if it answers.",
+        "operationId": "connect",
         "parameters": [
           {
             "name": "Origin",
@@ -567,7 +610,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Query"
+                "$ref": "#/components/schemas/Connect"
               }
             }
           },
@@ -575,17 +618,17 @@
         },
         "responses": {
           "200": {
-            "description": "What the indexers listed",
+            "description": "Connected and saved",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Results"
+                  "$ref": "#/components/schemas/Connected"
                 }
               }
             }
           },
           "400": {
-            "description": "Error: invalid_request",
+            "description": "Error: invalid_request, prowlarr_address",
             "content": {
               "application/json": {
                 "schema": {
@@ -625,7 +668,17 @@
             }
           },
           "409": {
-            "description": "Error: indexer_none, search_busy",
+            "description": "Error: search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: prowlarr_unreachable, prowlarr_refused, prowlarr_failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -635,7 +688,229 @@
             }
           },
           "503": {
-            "description": "Error: indexer_unreadable",
+            "description": "Error: prowlarr_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Error: search_timed_out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "crate::http::prowlarr"
+        ],
+        "operationId": "forget",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The address and key are removed"
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: prowlarr_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/search": {
+      "post": {
+        "tags": [
+          "crate::http::prowlarr"
+        ],
+        "description": "Asks the connected Prowlarr. Nothing is downloaded or stored.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Query"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What Prowlarr listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Results"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request, prowlarr_address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Error: request_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: prowlarr_not_set, search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error: search_waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: prowlarr_unreachable, prowlarr_refused, prowlarr_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Error: search_timed_out",
             "content": {
               "application/json": {
                 "schema": {
@@ -898,576 +1173,6 @@
         ]
       }
     },
-    "/api/v1/sources": {
-      "get": {
-        "tags": [
-          "crate::http::indexers"
-        ],
-        "operationId": "list",
-        "responses": {
-          "200": {
-            "description": "The indexers, never their keys",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Sources"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error: unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error: request_refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Error: indexer_unreadable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "crate::http::indexers"
-        ],
-        "description": "Asks the indexer for its capabilities and adds it if it answers.",
-        "operationId": "add",
-        "parameters": [
-          {
-            "name": "Origin",
-            "in": "header",
-            "description": "Mediarr's own origin",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-Mediarr-Request",
-            "in": "header",
-            "description": "1",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewSource"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Added",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Sources"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error: invalid_request, indexer_address",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error: unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error: request_refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Error: request_timeout",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error: search_busy, indexer_address",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error: search_waiting",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Error: indexer_unreachable, indexer_refused, indexer_failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Error: indexer_not_stored, indexer_unreadable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Error: search_timed_out",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/sources/{id}": {
-      "post": {
-        "tags": [
-          "crate::http::indexers"
-        ],
-        "description": "Switches an indexer on or off.",
-        "operationId": "change",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The indexer",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Origin",
-            "in": "header",
-            "description": "Mediarr's own origin",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-Mediarr-Request",
-            "in": "header",
-            "description": "1",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Change"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Changed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Sources"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error: invalid_request",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error: unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error: request_refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error: indexer_not_found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "408": {
-            "description": "Error: request_timeout",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error: search_busy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Error: indexer_not_stored, indexer_unreadable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "crate::http::indexers"
-        ],
-        "operationId": "remove",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The indexer",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Origin",
-            "in": "header",
-            "description": "Mediarr's own origin",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-Mediarr-Request",
-            "in": "header",
-            "description": "1",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Removed, with its key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Sources"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error: unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error: request_refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error: indexer_not_found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error: search_busy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Error: indexer_not_stored, indexer_unreadable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/v1/sources/{id}/test": {
-      "post": {
-        "tags": [
-          "crate::http::indexers"
-        ],
-        "operationId": "test",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The indexer",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Origin",
-            "in": "header",
-            "description": "Mediarr's own origin",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-Mediarr-Request",
-            "in": "header",
-            "description": "1",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "It answered",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Sources"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error: indexer_address",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error: unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error: request_refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error: indexer_not_found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Error: search_busy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Error: search_waiting",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Error: indexer_unreachable, indexer_refused, indexer_failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Error: search_timed_out",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/v1/system": {
       "get": {
         "tags": [],
@@ -1529,18 +1234,6 @@
             "type": "string"
           }
         }
-      },
-      "Change": {
-        "type": "object",
-        "required": [
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
       },
       "Check": {
         "type": "object",
@@ -1620,6 +1313,54 @@
           "finished"
         ]
       },
+      "Connect": {
+        "type": "object",
+        "required": [
+          "url",
+          "api_key"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "description": "Required every time, so that a saved key is never sent to a new address."
+          },
+          "url": {
+            "type": "string",
+            "description": "Such as `http://prowlarr:9696`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Connected": {
+        "type": "object",
+        "required": [
+          "url",
+          "version"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "Connection": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where Prowlarr is, or nothing before it is connected."
+          }
+        }
+      },
       "Credentials": {
         "type": "object",
         "required": [
@@ -1671,14 +1412,12 @@
           "check_running",
           "no_such_check",
           "check_unavailable",
-          "indexer_none",
-          "indexer_not_found",
-          "indexer_address",
-          "indexer_unreachable",
-          "indexer_refused",
-          "indexer_failed",
-          "indexer_not_stored",
-          "indexer_unreadable",
+          "prowlarr_not_set",
+          "prowlarr_address",
+          "prowlarr_unreachable",
+          "prowlarr_refused",
+          "prowlarr_failed",
+          "prowlarr_not_stored",
           "search_busy",
           "search_waiting",
           "search_unreachable",
@@ -1694,21 +1433,6 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/ErrorBody"
-          }
-        }
-      },
-      "Failure": {
-        "type": "object",
-        "required": [
-          "indexer",
-          "message"
-        ],
-        "properties": {
-          "indexer": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
           }
         }
       },
@@ -1838,28 +1562,6 @@
           "test_fixture"
         ]
       },
-      "NewSource": {
-        "type": "object",
-        "required": [
-          "name",
-          "url",
-          "api_key"
-        ],
-        "properties": {
-          "api_key": {
-            "type": "string",
-            "description": "Empty where the indexer needs none."
-          },
-          "name": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string",
-            "description": "The indexer's Torznab or Newznab address."
-          }
-        },
-        "additionalProperties": false
-      },
       "Query": {
         "type": "object",
         "required": [
@@ -1918,17 +1620,9 @@
       "Results": {
         "type": "object",
         "required": [
-          "releases",
-          "failed"
+          "releases"
         ],
         "properties": {
-          "failed": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Failure"
-            },
-            "description": "The indexers that gave nothing."
-          },
           "releases": {
             "type": "array",
             "items": {
@@ -2006,45 +1700,6 @@
           },
           "status": {
             "$ref": "#/components/schemas/ModuleStatus"
-          }
-        }
-      },
-      "Source": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "url",
-          "enabled"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        }
-      },
-      "Sources": {
-        "type": "object",
-        "required": [
-          "indexers"
-        ],
-        "properties": {
-          "indexers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Source"
-            }
           }
         }
       },

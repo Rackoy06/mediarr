@@ -48,6 +48,8 @@ const MAX_FIELD_BYTES: usize = 32 * 1024;
 /// [`MAX_FIELD_BYTES`] is counted. It may overshoot by one read, so this is approximate.
 const HEAD_BUFFER: usize = 64 * 1024;
 const MAX_KEY: usize = 256;
+/// A Prowlarr search lists every indexer's releases, each with long links.
+const MAX_PROWLARR_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_QUERY: usize = 256;
 const FIRST_WAIT: Duration = Duration::from_secs(30);
 const MAX_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -88,6 +90,10 @@ pub struct Endpoint {
     path: String,
     network: Network,
     key: Option<Zeroizing<String>>,
+    /// Prowlarr: the key goes in a header, the reply is JSON and `path` is its base.
+    prowlarr: bool,
+    /// Most bytes of a reply that are read.
+    limit: usize,
     /// One request at a time.
     turn: Arc<Semaphore>,
     wait: Mutex<Wait>,
@@ -112,17 +118,16 @@ impl Endpoint {
         Ok(endpoint)
     }
 
-    /// An indexer the administrator added (ADR-018). Plain `http` may carry the key, but
-    /// only to a private address; `https` may also reach a public one. An address
-    /// without a path means the usual `/api`.
-    pub fn indexer(url: &str, key: Option<Zeroizing<String>>) -> Result<Self, EndpointError> {
-        let mut endpoint = Self::parsed(url, Network::Private, key)?;
+    /// The operator's own Prowlarr (ADR-018). Plain `http` may carry the key, but only to
+    /// a private address; `https` may also reach a public one.
+    pub fn prowlarr(url: &str, key: Zeroizing<String>) -> Result<Self, EndpointError> {
+        let mut endpoint = Self::parsed(url, Network::Private, Some(key))?;
         if endpoint.tls {
             endpoint.network = Network::Reachable;
         }
-        if matches!(endpoint.path.as_str(), "" | "/") {
-            "/api".clone_into(&mut endpoint.path);
-        }
+        endpoint.path = endpoint.path.trim_end_matches('/').to_owned();
+        endpoint.prowlarr = true;
+        endpoint.limit = MAX_PROWLARR_BYTES;
         Ok(endpoint)
     }
 
@@ -130,6 +135,13 @@ impl Endpoint {
     #[cfg(test)]
     pub(crate) fn allow_loopback(&mut self) {
         self.network = Network::Local;
+    }
+
+    /// Whether `text` repeats the key.
+    pub fn echoes_key(&self, text: &str) -> bool {
+        self.key
+            .as_ref()
+            .is_some_and(|key| Secret::new(key).is_in(text))
     }
 
     /// The parts of an address, whatever may then be sent to it.
@@ -183,6 +195,8 @@ impl Endpoint {
             path: path.to_owned(),
             network,
             key,
+            prowlarr: false,
+            limit: torznab::MAX_BYTES,
             turn: Arc::new(Semaphore::new(1)),
             wait: Mutex::default(),
         })
@@ -315,6 +329,23 @@ impl Client {
             },
             requests: Arc::new(Semaphore::new(MAX_REQUESTS)),
         }
+    }
+
+    /// For Prowlarr, which asks every indexer before it answers.
+    pub fn patient() -> Self {
+        let mut client = Self::new();
+        client.deadlines.whole = Duration::from_secs(45);
+        client
+    }
+
+    /// `target` is a fixed API path with its already encoded query.
+    pub(crate) async fn json<T: Send + 'static>(
+        &self,
+        endpoint: &Endpoint,
+        target: String,
+        parse: impl FnOnce(&[u8]) -> Result<T, ParseError> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.ask(endpoint, target, parse).await
     }
 
     pub async fn capabilities(&self, endpoint: &Endpoint) -> Result<Capabilities, Error> {
@@ -468,10 +499,10 @@ impl Client {
         let declared = headers
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
-        if declared.is_some_and(|length| length > torznab::MAX_BYTES as u64) {
+        if declared.is_some_and(|length| length > endpoint.limit as u64) {
             return Err(Error::TooLarge);
         }
-        let body = read(response.into_body()).await?;
+        let body = read(response.into_body(), endpoint.limit).await?;
         drop(connection);
         Ok((status, body))
     }
@@ -551,6 +582,8 @@ impl Fixture {
             path: "/api".to_owned(),
             network: Network::Local,
             key: None,
+            prowlarr: false,
+            limit: torznab::MAX_BYTES,
             turn: Arc::new(Semaphore::new(1)),
             wait: Mutex::default(),
         };
@@ -591,34 +624,51 @@ async fn send(
     endpoint: &Endpoint,
     query: &str,
 ) -> Result<Response<Incoming>, Error> {
-    let mut target = Zeroizing::new(format!("{}?{query}", endpoint.path));
-    if let Some(key) = &endpoint.key {
+    let mut target = Zeroizing::new(if endpoint.prowlarr {
+        format!("{}{query}", endpoint.path)
+    } else {
+        format!("{}?{query}", endpoint.path)
+    });
+    if let Some(key) = &endpoint.key
+        && !endpoint.prowlarr
+    {
         target.push_str("&apikey=");
         target.push_str(&Zeroizing::new(encoded(key)));
     }
-    let request = Request::get(target.as_str())
+    let mut request = Request::get(target.as_str())
         .header(header::HOST, &endpoint.authority)
         .header(header::USER_AGENT, "Mediarr")
         .header(
             header::ACCEPT,
-            "application/rss+xml, application/xml, text/xml",
+            if endpoint.prowlarr {
+                "application/json"
+            } else {
+                "application/rss+xml, application/xml, text/xml"
+            },
         )
         .header(header::ACCEPT_ENCODING, "identity")
         .header(header::CONNECTION, "close")
         .body(Empty::new())
         .map_err(|_| Error::Protocol)?;
+    if endpoint.prowlarr
+        && let Some(key) = &endpoint.key
+    {
+        let mut value = header::HeaderValue::from_str(key).map_err(|_| Error::Protocol)?;
+        value.set_sensitive(true);
+        request.headers_mut().insert("x-api-key", value);
+    }
     sender
         .send_request(request)
         .await
         .map_err(|_| Error::Protocol)
 }
 
-async fn read(mut body: Incoming) -> Result<Vec<u8>, Error> {
+async fn read(mut body: Incoming, limit: usize) -> Result<Vec<u8>, Error> {
     let mut read = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| Error::Protocol)?;
         if let Ok(data) = frame.into_data() {
-            if read.len() + data.len() > torznab::MAX_BYTES {
+            if read.len() + data.len() > limit {
                 return Err(Error::TooLarge);
             }
             read.extend_from_slice(&data);
@@ -628,7 +678,7 @@ async fn read(mut body: Incoming) -> Result<Vec<u8>, Error> {
 }
 
 /// Percent-encodes everything that is not unreserved.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len() * 3);
     for byte in text.bytes() {

@@ -17,12 +17,12 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 use super::ErrorEnvelope;
-use super::{ApiError, ErrorCode, Facts, TestSearch, indexers, no_store, search};
+use super::{ApiError, ErrorCode, Facts, TestSearch, no_store, prowlarr, search};
 use crate::{
     accounts::Rejected,
     dbcheck::{self, DatabaseCheck, Outcome, Problem, Snapshot},
-    indexers::Indexers,
     modules::{self, CATALOG, SEARCH_FIXTURE_MODULE},
+    prowlarr::Prowlarr,
     settings::{Settings, Source},
     signin::{self, Refusal, SetupRefusal, SignIn, Token},
 };
@@ -90,9 +90,9 @@ pub(super) fn routes(
         TestSearch::Off | TestSearch::Offered => Router::new(),
     };
     let (read, start) = (check.clone(), check.clone());
-    let sources = Arc::new(Indexers::new(state.directory()));
+    let indexers = Arc::new(Prowlarr::new(state.directory()));
     router
-        .merge(indexers::routes(sources))
+        .merge(prowlarr::routes(indexers))
         // Only a home network server can lack an account, and so make one.
         .route("/api/v1/account", post(create_account))
         .route(

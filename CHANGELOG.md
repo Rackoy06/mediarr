@@ -7,8 +7,8 @@ Notable changes are recorded here. No version has been released, and the version
 ### Added
 
 - The home network sign-in closes its folder and database to other users itself instead of refusing to start.
-- Indexers inside Mediarr: add Torznab and Newznab indexers and search them all at once ([ADR-018](docs/decisions/ADR-018-native-indexers.md)). Nothing is downloaded. Editing an indexer is not built yet.
-- Removed the Prowlarr connection and its `/api/v1/prowlarr` routes. A `prowlarr.json` it saved is no longer read.
+- Saving the Prowlarr connection works where a NAS widens the permissions of new files.
+- Search through your own Prowlarr: connect it once with its address and API key ([ADR-018](docs/decisions/ADR-018-prowlarr-search.md)). Nothing is downloaded.
 - Sign-in for a home network, on by default in the container (`MEDIARR_SIGNIN=off` disables it): the first person to open Mediarr creates the administrator account, then signs in. Plain HTTP ([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)).
 - First runnable foundation: a Rust server with `GET /api/v1/health`, JSON API errors, an embedded Svelte status page, configuration directory validation, bounded connections and graceful shutdown.
 - Response writes that stall for 30 seconds end the connection, and writes are capped at 64 KiB.
