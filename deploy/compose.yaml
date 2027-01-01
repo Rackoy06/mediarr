@@ -7,6 +7,7 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
+      # Create your account straight away: until you do, anyone on your network can.
       # Sign-in for your home network. Without this line there is only a status page.
       - MEDIARR_SIGNIN=lan
     volumes:

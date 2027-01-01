@@ -29,13 +29,12 @@ networks:
   arr:
 ```
 
-Open `http://your-nas-ip:8967` and create your account:
-
-1. In Dockge, open the container's log and find `Mediarr setup code:`.
-2. Enter that code in the page with a user name and a password of at least 15 characters.
-
-The code works once, for 30 minutes. Restart the container for a new one. Keep the log to
-yourself until the account exists. After that, sign in with your name and password.
+Open `http://your-nas-ip:8967` straight after deploying, and create your account with a
+user name and a password of at least 15 characters. **Do this before telling anyone else
+the address:** whoever creates the account first controls Mediarr. This is also true after updating an
+install that has the sign-in line but never had an account made. After that, sign in with
+your name and password. If a new installation already asks you to sign in, someone else got
+there first: run `docker compose run --rm mediarr admin reset-password` with Mediarr stopped.
 
 **Home network only.** The page is not encrypted, so someone on the same network could read
 your password: use one you use nowhere else, and do not forward the port on your router

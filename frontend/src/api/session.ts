@@ -141,8 +141,6 @@ export type CreateResult =
   | { kind: "signed-in"; username: string }
   /** The name or password breaks a rule, which the message states. */
   | { kind: "refused"; message: string }
-  | { kind: "wrong-code" }
-  | { kind: "expired" }
   | { kind: "exists" }
   | { kind: "wait" }
   | { kind: "unavailable" }
@@ -151,14 +149,13 @@ export type CreateResult =
 
 /** Makes the first account, and signs it in. */
 export async function createAccount(
-  code: string,
   username: string,
   password: string,
 ): Promise<CreateResult> {
   const response = await call("/api/v1/account", {
     method: "POST",
     headers: { ...CHANGE, "Content-Type": "application/json" },
-    body: JSON.stringify({ code, username, password }),
+    body: JSON.stringify({ username, password }),
   });
   switch (response?.status) {
     case 200: {
@@ -178,12 +175,8 @@ export async function createAccount(
             : "That is too long to be used.",
       };
     }
-    case 403: {
-      const found = await errorCode(response);
-      if (found === "wrong_setup_code") return { kind: "wrong-code" };
-      if (found === "setup_code_expired") return { kind: "expired" };
+    case 403:
       return { kind: "wrong-address" };
-    }
     case 409:
       return { kind: "exists" };
     case 429:

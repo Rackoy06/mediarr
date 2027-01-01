@@ -1,18 +1,22 @@
 # ADR-017: sign-in on a home network
 
 Status: accepted. The owner asked for the sign-in Radarr and Sonarr use (31 December 2026).
-GPT approved it with two changes: it is opt-in, and the first account needs a setup code.
+GPT approved it with two changes: it is opt-in, and the first account needed a setup code.
+
+Changed 1 January 2027: the owner removed the setup code. In a busy Dockge stack the log
+buried it, and the person installing Mediarr opens it first. The owner was told that until
+the account exists anyone who can reach the page can create it, and accepted that.
 
 ## What is built
 
 `MEDIARR_SIGNIN=lan` serves a browser sign-in form over plain HTTP. Without it (unset,
 empty or `off`) the server has no sign-in routes, so an upgrade adds nothing to a network.
 
-- **First account.** While there is no account, each start makes a setup code of 80 random
-  bits and writes it to the server's log, and nowhere else. It lasts 30 minutes, works once,
-  and nothing is hashed or written without it. A restart makes a new one. With an account, or
-  a database that cannot be read, there is no code and no setup. `admin create` and
-  `admin reset-password` remain, with the server stopped.
+- **First account.** While there is no account, the first valid request makes the
+  administrator, and only one can. This includes an existing installation with the mode
+  already on and no account. With an account there is no setup, and with a database that
+  cannot be read the server does not start. `admin create` and `admin reset-password`
+  remain, with the server stopped.
 - **Host.** Every request, pages included, must name a private or loopback address (and
   100.64.0.0/10, which Tailscale uses), `localhost`, or a name in `MEDIARR_ALLOWED_HOSTS`,
   written the one way a browser writes it. Forwarded headers are ignored. This stops another
@@ -24,8 +28,7 @@ empty or `off`) the server has no sign-in routes, so an upgrade adds nothing to 
   after 7 days unused, 30 days in all, or a restart. At most 8 at once.
 - **Guessing.** One password or account is checked at a time. After 5 failures the wait
   doubles up to 60 seconds, counted from the failure. There is no permanent stop, which any
-  device on the network could otherwise cause. Wrong setup codes earn no wait: the code is
-  too long to guess.
+  device on the network could otherwise cause.
 - **Passwords** keep the 15-character minimum and built-in refusals of ADR-005. A
   `password-blocklist.txt` is used when present but is not required.
 
@@ -37,7 +40,9 @@ empty or `off`) the server has no sign-in routes, so an upgrade adds nothing to 
   calls for HTTPS throughout a session; this mode does not provide it. Do not forward the port
   on a router. HTTPS stays a later mode, with its own cookie name and no falling back to this.
 - Cookies are not separated by port: other programs on the same address receive this cookie.
-- Anyone who can read the container's log before the first account exists can create it.
+- Until the first account exists, anyone who can reach the page can take it. Someone who
+  finds a sign-in form instead of account creation on a new installation was not first:
+  `admin reset-password` with the server stopped takes the account back.
 - A device on the network can slow the owner's sign-in by failing on purpose.
 - One account. Household accounts that the administrator approves are a later slice
   (specification section 14).

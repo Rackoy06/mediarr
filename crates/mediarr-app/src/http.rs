@@ -54,8 +54,6 @@ enum ErrorCode {
     SignInUnavailable,
     SetupRequired,
     AlreadySetUp,
-    WrongSetupCode,
-    SetupCodeExpired,
     AccountRefused,
     CheckRunning,
     NoSuchCheck,

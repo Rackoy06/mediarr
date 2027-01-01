@@ -829,7 +829,6 @@ describe("on a home network", () => {
 
   async function fill(repeated = PASSWORD) {
     for (const [label, value] of [
-      ["Setup code", "ABCD-EFGH-JKMN-PQRS"],
       ["User name", "sam"],
       ["Password", PASSWORD],
       ["Password again", repeated],
@@ -847,7 +846,7 @@ describe("on a home network", () => {
     expect(page()).not.toContain("For development");
   });
 
-  it("makes the first account with the setup code and signs it in", async () => {
+  it("makes the first account and signs it in", async () => {
     await setup([account]);
     expect(page()).toContain("This page is not encrypted");
     await fill();
@@ -856,7 +855,6 @@ describe("on a home network", () => {
       ([path]) => String(path) === "/api/v1/account",
     );
     expect(JSON.parse(sent?.[1]?.body as string)).toEqual({
-      code: "ABCD-EFGH-JKMN-PQRS",
       username: "sam",
       password: PASSWORD,
     });
@@ -871,8 +869,6 @@ describe("on a home network", () => {
   });
 
   it.each([
-    [json(403, error("wrong_setup_code")), "That is not the setup code."],
-    [json(403, error("setup_code_expired")), "Restart Mediarr"],
     [json(429, error("too_many_attempts")), "Try again."],
     [json(503, error("sign_in_unavailable")), "Check Mediarr’s log."],
     [json(400, error("account_refused")), "<b>server</b>"],
@@ -884,7 +880,7 @@ describe("on a home network", () => {
     await shows(words);
     // The rule is shown as text, never as markup.
     expect(document.querySelector("b")).toBeNull();
-    expect(field("Setup code").value).toBe("ABCD-EFGH-JKMN-PQRS");
+    expect(field("User name").value).toBe("sam");
   });
 
   it("goes to the sign-in form when there is already an account", async () => {

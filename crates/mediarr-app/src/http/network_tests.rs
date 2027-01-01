@@ -14,12 +14,11 @@ struct Network {
     store: Arc<Mutex<storage::Store>>,
     router: Router,
     sign_in: Arc<SignIn>,
-    code: Option<String>,
 }
 
 fn serve(directory: tempfile::TempDir, store: Arc<Mutex<storage::Store>>) -> Network {
     let allowed = Allowed::new("tower.lan").unwrap();
-    let (sign_in, code) = SignIn::lan(&store, directory.path(), allowed).unwrap();
+    let sign_in = SignIn::lan(&store, directory.path(), allowed).unwrap();
     let sign_in = Arc::new(sign_in);
     let settings = settings::load_with(directory.path(), false).unwrap();
     let router = crate::http::router_with_sign_in(
@@ -34,7 +33,6 @@ fn serve(directory: tempfile::TempDir, store: Arc<Mutex<storage::Store>>) -> Net
         store,
         router,
         sign_in,
-        code,
     }
 }
 
@@ -69,20 +67,14 @@ impl Network {
         .await
     }
 
-    async fn create(&self, code: &str, username: &str, password: &str) -> Reply {
-        let body = serde_json::json!({
-            "code": code, "username": username, "password": password,
-        });
+    async fn create(&self, username: &str, password: &str) -> Reply {
+        let body = serde_json::json!({ "username": username, "password": password });
         self.call("POST", "/api/v1/account", &[], &body.to_string())
             .await
     }
 
     fn has_account(&self) -> bool {
         self.store.lock().unwrap().has_account().unwrap()
-    }
-
-    fn code(&self) -> &str {
-        self.code.as_deref().unwrap()
     }
 }
 
@@ -92,7 +84,7 @@ fn error_code(reply: &Reply) -> String {
 }
 
 #[tokio::test]
-async fn the_first_account_needs_the_code_and_the_code_works_once() {
+async fn the_first_visitor_makes_the_only_account() {
     let server = fresh();
     let reply = server.call("GET", "/api/v1/session", &[], "").await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
@@ -103,33 +95,19 @@ async fn the_first_account_needs_the_code_and_the_code_works_once() {
     let reply = server.call("POST", "/api/v1/session", &[], &body).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 
-    let code = server.code().to_owned();
-    assert_eq!(code.len(), 19, "{code}");
-    for wrong in ["", "0000-0000-0000-0000", &code[..18], "é"] {
-        let reply = server.create(wrong, "sam", NEW_PASSWORD).await;
-        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{wrong}");
-        assert_eq!(error_code(&reply), "wrong_setup_code");
-        assert!(!reply.headers.contains_key(header::SET_COOKIE));
-        contract::documented("/api/v1/account", "POST", &reply);
-    }
-    // Without the code, the name and password are not even judged.
-    let reply = server.create("wrong", "s", "short").await;
-    assert_eq!(error_code(&reply), "wrong_setup_code");
     for (name, password) in [
         ("s", NEW_PASSWORD),
         ("sam", "short"),
         ("sam", "mediarrpassword1"),
     ] {
-        let reply = server.create(&code, name, password).await;
+        let reply = server.create(name, password).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{name} {password}");
         assert_eq!(error_code(&reply), "account_refused");
         contract::documented("/api/v1/account", "POST", &reply);
     }
     assert!(!server.has_account());
 
-    // As typed: any case, spaces for hyphens.
-    let typed = code.to_lowercase().replace('-', " ");
-    let reply = server.create(&typed, "Sam", NEW_PASSWORD).await;
+    let reply = server.create("Sam", NEW_PASSWORD).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body, r#"{"username":"sam","role":"admin"}"#);
     assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
@@ -145,18 +123,16 @@ async fn the_first_account_needs_the_code_and_the_code_works_once() {
     let reply = server.call("GET", "/api/v1/modules", &session, "").await;
     assert_eq!(reply.status, StatusCode::OK);
 
-    // Used up, whoever asks and whatever they send.
-    for code in [code.as_str(), "wrong"] {
-        let reply = server.create(code, "eve", NEW_PASSWORD).await;
-        assert_eq!(reply.status, StatusCode::CONFLICT);
-        assert_eq!(error_code(&reply), "already_set_up");
-        contract::documented("/api/v1/account", "POST", &reply);
-    }
+    // Nobody else can make one.
+    let reply = server.create("eve", NEW_PASSWORD).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&reply), "already_set_up");
+    contract::documented("/api/v1/account", "POST", &reply);
     let body = credentials("sam", NEW_PASSWORD);
     let reply = server.call("POST", "/api/v1/session", &[], &body).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
 
-    // After a restart there is no code and no setup.
+    // After a restart there is no setup.
     let Network {
         directory,
         store,
@@ -166,8 +142,7 @@ async fn the_first_account_needs_the_code_and_the_code_works_once() {
     } = server;
     drop((router, sign_in));
     let server = serve(directory, store);
-    assert_eq!(server.code, None);
-    let reply = server.create(&code, "eve", NEW_PASSWORD).await;
+    let reply = server.create("eve", NEW_PASSWORD).await;
     assert_eq!(error_code(&reply), "already_set_up");
     let reply = server.call("GET", "/api/v1/session", &session, "").await;
     assert_eq!(
@@ -178,30 +153,13 @@ async fn the_first_account_needs_the_code_and_the_code_works_once() {
 }
 
 #[tokio::test]
-async fn an_expired_code_makes_nothing_and_a_restart_gives_another() {
-    let server = fresh();
-    server.sign_in.expire_code();
-    let old = server.code().to_owned();
-    let reply = server.create(&old, "sam", NEW_PASSWORD).await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
-    assert_eq!(error_code(&reply), "setup_code_expired");
-    contract::documented("/api/v1/account", "POST", &reply);
-    assert!(!server.has_account());
-
-    let server = serve(server.directory, server.store);
-    assert_ne!(server.code(), old);
-    let reply = server.create(&old, "sam", NEW_PASSWORD).await;
-    assert_eq!(error_code(&reply), "wrong_setup_code");
-}
-
-#[tokio::test]
 async fn a_listed_password_is_refused_where_there_is_a_list() {
     let server = fresh();
     private(
         &server.directory.path().join("password-blocklist.txt"),
         &format!("{NEW_PASSWORD}\n"),
     );
-    let reply = server.create(server.code(), "sam", NEW_PASSWORD).await;
+    let reply = server.create("sam", NEW_PASSWORD).await;
     assert_eq!(error_code(&reply), "account_refused");
     assert!(!server.has_account());
 }
@@ -214,10 +172,7 @@ async fn only_one_of_many_at_once_makes_the_account() {
             let server = Arc::clone(&server);
             tokio::spawn(async move {
                 let name = format!("user{number}");
-                server
-                    .create(server.code(), &name, NEW_PASSWORD)
-                    .await
-                    .status
+                server.create(&name, NEW_PASSWORD).await.status
             })
         })
         .collect();
@@ -294,7 +249,7 @@ async fn nothing_is_served_under_another_name() {
 async fn changes_are_taken_only_from_the_page_at_the_same_address() {
     let server = fresh();
     let body = serde_json::json!({
-        "code": server.code(), "username": "sam", "password": NEW_PASSWORD,
+        "username": "sam", "password": NEW_PASSWORD,
     })
     .to_string();
     for changes in [
@@ -340,7 +295,7 @@ async fn changes_are_taken_only_from_the_page_at_the_same_address() {
 #[tokio::test]
 async fn the_development_cookie_is_not_accepted_and_old_sessions_end() {
     let server = fresh();
-    let reply = server.create(server.code(), "sam", NEW_PASSWORD).await;
+    let reply = server.create("sam", NEW_PASSWORD).await;
     let cookie = reply.cookie();
     let renamed = format!("__Host-{cookie}");
     let reply = server

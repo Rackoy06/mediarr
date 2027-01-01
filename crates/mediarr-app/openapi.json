@@ -63,7 +63,7 @@
             }
           },
           "403": {
-            "description": "Error: request_refused, wrong_setup_code, setup_code_expired",
+            "description": "Error: request_refused",
             "content": {
               "application/json": {
                 "schema": {
@@ -969,8 +969,6 @@
           "sign_in_unavailable",
           "setup_required",
           "already_set_up",
-          "wrong_setup_code",
-          "setup_code_expired",
           "account_refused",
           "check_running",
           "no_such_check",
@@ -996,15 +994,10 @@
       "FirstAccount": {
         "type": "object",
         "required": [
-          "code",
           "username",
           "password"
         ],
         "properties": {
-          "code": {
-            "type": "string",
-            "description": "The setup code from the server's log."
-          },
           "password": {
             "type": "string"
           },

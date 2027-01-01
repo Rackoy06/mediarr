@@ -351,8 +351,6 @@ fn signed_in(state: &SignIn, headers: &HeaderMap, token: &Token) -> Response {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FirstAccount {
-    /// The setup code from the server's log.
-    code: String,
     username: String,
     password: String,
 }
@@ -364,16 +362,6 @@ fn setup_refused(refusal: SetupRefusal) -> Response {
             StatusCode::CONFLICT,
             ErrorCode::AlreadySetUp,
             "There is already an account. Sign in with it.",
-        ),
-        SetupRefusal::CodeExpired => (
-            StatusCode::FORBIDDEN,
-            ErrorCode::SetupCodeExpired,
-            "That setup code has expired. Restart Mediarr and use the new one from its log.",
-        ),
-        SetupRefusal::WrongCode => (
-            StatusCode::FORBIDDEN,
-            ErrorCode::WrongSetupCode,
-            "That is not the setup code. Use the newest one in Mediarr's log.",
         ),
         SetupRefusal::Rejected(rejected) => (
             StatusCode::BAD_REQUEST,
@@ -415,7 +403,7 @@ const fn rule(rejected: Rejected) -> &'static str {
     responses(
         (status = 200, description = "Created and signed in; sets the session cookie", body = Account),
         (status = 400, description = "Error: invalid_request, account_refused", body = ErrorEnvelope),
-        (status = 403, description = "Error: request_refused, wrong_setup_code, setup_code_expired", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
         (status = 408, description = "Error: request_timeout", body = ErrorEnvelope),
         (status = 409, description = "Error: already_set_up", body = ErrorEnvelope),
         (status = 429, description = "Error: too_many_attempts", body = ErrorEnvelope),
@@ -429,13 +417,9 @@ async fn create_account(State(state): State<Arc<SignIn>>, request: Request) -> R
         Ok(entered) => entered,
         Err(error) => return error.into_response(),
     };
-    let code = Zeroizing::new(entered.code);
     let username = Zeroizing::new(entered.username);
     let password = Zeroizing::new(entered.password);
-    match Arc::clone(&state)
-        .create_first(code, username, password)
-        .await
-    {
+    match Arc::clone(&state).create_first(username, password).await {
         Ok(token) => signed_in(&state, &parts.headers, &token),
         Err(refusal) => setup_refused(refusal),
     }

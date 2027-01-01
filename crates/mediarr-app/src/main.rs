@@ -20,7 +20,7 @@ use mediarr_app::{
     outbound::Fixture,
     server::{self, Limits, ShutdownOutcome},
     settings::{self, Settings, SettingsError},
-    signin::{self, SignIn},
+    signin::SignIn,
     storage,
 };
 use tokio::net::TcpListener;
@@ -338,9 +338,9 @@ fn run(new_volume: bool) -> ExitCode {
     // Shared with a home network sign-in, which may make the first account.
     let store = Arc::new(Mutex::new(store));
     let sign_in = match network {
-        Some(allowed) => SignIn::lan(&store, &config.directory, allowed).map(|(sign_in, code)| {
-            if let Some(code) = code {
-                announce(&code);
+        Some(allowed) => SignIn::lan(&store, &config.directory, allowed).map(|sign_in| {
+            if sign_in.needs_setup() {
+                tracing::warn!("no account yet: the first person to open Mediarr creates it");
             }
             Some(sign_in)
         }),
@@ -381,18 +381,6 @@ fn run(new_volume: bool) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(error.as_ref(), 1),
     }
-}
-
-/// The one place the setup code is written: the server's own log output.
-fn announce(code: &str) {
-    eprintln!();
-    eprintln!("  Mediarr setup code:  {code}");
-    eprintln!("  Open Mediarr in a browser and enter it to create the administrator account.");
-    eprintln!(
-        "  It works once, for {} minutes. Restart Mediarr for a new one. Keep this log private.",
-        signin::CODE_LIFETIME.as_secs() / 60
-    );
-    eprintln!();
 }
 
 fn fail(error: &dyn Error, code: u8) -> ExitCode {

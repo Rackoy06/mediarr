@@ -396,9 +396,9 @@ fn the_test_search_is_switched_on_and_off_across_restarts() {
     assert_eq!(count(), 1);
 }
 
-/// The home network opt-in (ADR-017): nothing new without it, and no setup code after.
+/// The home network opt-in (ADR-017): nothing new without it, and no setup after.
 #[test]
-fn the_network_sign_in_is_opt_in_and_logs_a_code_only_without_an_account() {
+fn the_network_sign_in_is_opt_in_and_sets_up_only_without_an_account() {
     let directory = tempfile::tempdir().unwrap();
     private(directory.path(), 0o700);
     storage::init(directory.path()).unwrap();
@@ -427,29 +427,22 @@ fn the_network_sign_in_is_opt_in_and_logs_a_code_only_without_an_account() {
         for path in ["/api/v1/session", "/api/v1/account"] {
             assert!(get(path).starts_with("HTTP/1.1 404"), "{off:?} {path}");
         }
-        assert!(!server.stop().contains("setup code"));
+        assert!(!server.stop().contains("no account yet"));
     }
 
-    let mut codes = Vec::new();
+    // Restarting before there is an account changes nothing.
     for _ in 0..2 {
         let mut server = run(Some("lan"));
         assert!(get("/api/v1/session").contains("setup_required"));
-        let log = server.stop();
-        let code = log
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("Mediarr setup code:  "))
-            .unwrap_or_else(|| panic!("{log}"));
-        assert_eq!(log.matches(code).count(), 1, "{log}");
-        codes.push(code.to_owned());
+        assert!(server.stop().contains("no account yet"));
     }
-    assert_ne!(codes[0], codes[1]);
 
     open(directory.path())
         .create_first_account("sam", &accounts::hash(PASSWORD).unwrap())
         .unwrap();
     let mut server = run(Some("lan"));
     assert!(get("/api/v1/session").contains("unauthorized"));
-    assert!(!server.stop().contains("setup code"));
+    assert!(!server.stop().contains("no account yet"));
 
     for (mode, dev, names, expected) in [
         ("yes", "0", "", "must be lan or off"),

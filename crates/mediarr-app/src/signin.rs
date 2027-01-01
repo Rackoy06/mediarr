@@ -2,12 +2,15 @@
 //! (ADR-007). Neither makes a claim to conform to NIST SP 800-63B.
 //!
 //! Sessions and the failure count live in memory. The one write here is the first account
-//! of a home network installation, made with the setup code from the server's log.
+//! of a home network installation, made by whoever opens the page first.
 
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -38,11 +41,6 @@ pub const LAN_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const LAN_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Short, and with no stop: any device on the network could otherwise keep the owner out.
 pub const LAN_MAX_DELAY: Duration = Duration::from_secs(60);
-pub const CODE_LIFETIME: Duration = Duration::from_secs(30 * 60);
-/// 80 bits, written in four groups.
-const CODE_LENGTH: usize = 16;
-/// 32 characters, none of which is easily taken for another.
-const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// How long sessions last and how failures are slowed.
 #[derive(Debug, Clone, Copy)]
@@ -224,59 +222,11 @@ pub enum SetupError {
 pub enum SetupRefusal {
     Busy,
     AlreadySetUp,
-    CodeExpired,
-    WrongCode,
     /// The name or password breaks a rule.
     Rejected(Rejected),
     /// The password is in the operator's list.
     Listed,
     Unavailable,
-}
-
-/// The code that proves whoever makes the first account can read the server's log.
-struct Code {
-    characters: [u8; CODE_LENGTH],
-    issued: Now,
-}
-
-impl Code {
-    /// The code and its written form, which goes to the log and nowhere else.
-    fn new(now: Now) -> Option<(Self, String)> {
-        let random = random()?;
-        let mut characters = [0; CODE_LENGTH];
-        for (character, byte) in characters.iter_mut().zip(random) {
-            *character = CODE_ALPHABET[usize::from(byte % 32)];
-        }
-        let written = characters
-            .chunks(4)
-            .map(|group| String::from_utf8_lossy(group).into_owned())
-            .collect::<Vec<_>>()
-            .join("-");
-        Some((
-            Self {
-                characters,
-                issued: now,
-            },
-            written,
-        ))
-    }
-
-    fn expired(&self, now: Now) -> bool {
-        now.since(self.issued) >= CODE_LIFETIME
-    }
-
-    /// Case, spaces and the hyphens between groups do not matter.
-    fn matches(&self, entered: &str) -> bool {
-        let plain: Zeroizing<Vec<u8>> = Zeroizing::new(
-            entered
-                .bytes()
-                .filter(|byte| *byte != b'-' && !byte.is_ascii_whitespace())
-                .map(|byte| byte.to_ascii_uppercase())
-                .collect(),
-        );
-        <&[u8; CODE_LENGTH]>::try_from(plain.as_slice())
-            .is_ok_and(|plain| plain.ct_eq(&self.characters).to_bool())
-    }
 }
 
 impl fmt::Display for SetupError {
@@ -331,8 +281,8 @@ enum Address {
 /// What makes the first account: only where there was none at start.
 struct First {
     store: Arc<Mutex<Store>>,
-    /// Gone once used, and after a write whose outcome is unknown.
-    code: Mutex<Option<Code>>,
+    /// Set after a write whose outcome is unknown.
+    uncertain: AtomicBool,
 }
 
 pub struct SignIn {
@@ -394,30 +344,28 @@ impl SignIn {
         Self::build(directory, Some(account), None, address, LOCAL)
     }
 
-    /// For a home network. Where there is no account at all, also returns the setup code
-    /// that makes the first one; show it in the server's log only. A list of refused
-    /// passwords is used if present, but not required.
+    /// For a home network. Where there is no account at all, the first request to make
+    /// one is accepted (ADR-017). A list of refused passwords is used if present, but not
+    /// required.
     pub fn lan(
         store: &Arc<Mutex<Store>>,
         directory: &Path,
         allowed: Allowed,
-    ) -> Result<(Self, Option<String>), SetupError> {
-        let (account, first, code) = {
+    ) -> Result<Self, SetupError> {
+        let (account, first) = {
             let opened = locked(store);
             if opened.has_account().map_err(SetupError::Storage)? {
-                (Some(stored_account(&opened)?), None, None)
+                (Some(stored_account(&opened)?), None)
             } else {
-                let (code, written) = Code::new(Now::read()).ok_or(SetupError::Random)?;
                 let first = First {
                     store: Arc::clone(store),
-                    code: Mutex::new(Some(code)),
+                    uncertain: AtomicBool::new(false),
                 };
-                (None, Some(first), Some(written))
+                (None, Some(first))
             }
         };
         blocklist_file(directory)?;
-        let sign_in = Self::build(directory, account, first, Address::Lan(allowed), LAN)?;
-        Ok((sign_in, code))
+        Self::build(directory, account, first, Address::Lan(allowed), LAN)
     }
 
     fn build(
@@ -493,10 +441,9 @@ impl SignIn {
         self.policy.lifetime.as_secs()
     }
 
-    /// Makes the first account with the setup code, and signs it in.
+    /// Makes the first account and signs it in.
     pub async fn create_first(
         self: Arc<Self>,
-        code: Zeroizing<String>,
         name: Zeroizing<String>,
         password: Zeroizing<String>,
     ) -> Result<Token, SetupRefusal> {
@@ -506,33 +453,21 @@ impl SignIn {
             .map_err(|_| SetupRefusal::Busy)?;
         let state = Arc::clone(&self);
         let permit = tokio::task::spawn_blocking(move || {
-            state
-                .first_account(&code, &name, &password)
-                .map(|()| permit)
+            state.first_account(&name, &password).map(|()| permit)
         })
         .await
         .unwrap_or(Err(SetupRefusal::Unavailable))?;
         self.issue(permit).map_err(|_| SetupRefusal::Unavailable)
     }
 
-    /// Slow: run off the async threads, holding the permit. Nothing is hashed or written
-    /// until the code has matched.
-    fn first_account(&self, code: &str, name: &str, password: &str) -> Result<(), SetupRefusal> {
+    /// Slow: run off the async threads, holding the permit.
+    fn first_account(&self, name: &str, password: &str) -> Result<(), SetupRefusal> {
         if self.account.get().is_some() {
             return Err(SetupRefusal::AlreadySetUp);
         }
         let first = self.first.as_ref().ok_or(SetupRefusal::AlreadySetUp)?;
-        {
-            let issued = locked(&first.code);
-            let issued = issued.as_ref().ok_or(SetupRefusal::Unavailable)?;
-            if issued.expired(Now::read()) {
-                return Err(SetupRefusal::CodeExpired);
-            }
-            // Too long to guess, so wrong codes earn no delay that could keep the owner out.
-            // Nor a log line: anyone could then fill the log as fast as they can ask.
-            if !issued.matches(code) {
-                return Err(SetupRefusal::WrongCode);
-            }
+        if first.uncertain.load(Ordering::Relaxed) {
+            return Err(SetupRefusal::Unavailable);
         }
         let name = accounts::username(name).map_err(SetupRefusal::Rejected)?;
         let password = accounts::password(password, &name).map_err(SetupRefusal::Rejected)?;
@@ -548,13 +483,12 @@ impl SignIn {
         let created = locked(&first.store).create_first_account(&name, &hash);
         match created {
             Ok(()) => {
-                *locked(&first.code) = None;
                 // Only one creation runs at a time, so this is the first to set it.
                 let _ = self.account.set(Account {
                     username: name,
                     hash,
                 });
-                tracing::info!("created the first account; the setup code no longer works");
+                tracing::info!("created the first account");
                 Ok(())
             }
             Err(CreateError::NotCreated(error)) => {
@@ -563,7 +497,7 @@ impl SignIn {
             }
             Err(error) => {
                 // It may exist: nothing more is written until a restart has read it.
-                *locked(&first.code) = None;
+                first.uncertain.store(true, Ordering::Relaxed);
                 tracing::error!(%error, "restart Mediarr before trying again");
                 Err(SetupRefusal::Unavailable)
             }
@@ -658,14 +592,6 @@ impl SignIn {
         for session in &mut locked(&self.sessions).0 {
             session.used.wall -= self.policy.idle;
         }
-    }
-
-    /// Ages the setup code past its time.
-    #[cfg(test)]
-    pub(crate) fn expire_code(&self) {
-        let first = self.first.as_ref().expect("no setup is pending");
-        let mut code = locked(&first.code);
-        code.as_mut().expect("the code is used up").issued.wall -= CODE_LIFETIME;
     }
 
     /// Starts an earned delay again from now. A delay is counted from when the attempt

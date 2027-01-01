@@ -77,14 +77,12 @@ jobs:
             status -H "Origin: $url" -H 'X-Mediarr-Request: 1' \
               -H 'Content-Type: application/json' -d "$2" "$url$1"
           }
-          # Sign-in, as the compose file switches it on: a code from the log, used once.
+          # Sign-in, as the compose file switches it on: the first visitor makes the account.
           grep -q setup_required <<<"$(curl -s $url/api/v1/session)"
           test "$(status -H 'Host: elsewhere.example' $url/)" = 403
-          code=$(compose logs 2>&1 | sed -n 's/.*Mediarr setup code:  \([0-9A-Z-]*\).*/\1/p' | tail -n 1)
           account='"username":"sam","password":"walnut-ferry-canary-4826"'
-          test "$(send /api/v1/account "{\"code\":\"0000\",$account}")" = 403
-          test "$(send /api/v1/account "{\"code\":\"$code\",$account}")" = 200
-          test "$(send /api/v1/account "{\"code\":\"$code\",$account}")" = 409
+          test "$(send /api/v1/account "{$account}")" = 200
+          test "$(send /api/v1/account "{$account}")" = 409
           first=$(sudo stat -c %i "$config/mediarr.db")
           compose restart
           healthy
@@ -93,7 +91,7 @@ jobs:
           healthy
           test "$(sudo stat -c %i "$config/mediarr.db")" = "$first"
           if said 'created a database'; then exit 1; fi
-          if said 'Mediarr setup code'; then exit 1; fi
+          if said 'no account yet'; then exit 1; fi
           test "$(send /api/v1/session "{$account}")" = 200
           compose down
           sudo rm "$config/mediarr.db"

@@ -116,8 +116,8 @@ networks:
   arr:
 ```
 
-Open `http://your-server-ip:8967`, take the `Mediarr setup code` from the container's log and
-create the administrator account. There is nothing to manage yet once signed in.
+Open `http://your-server-ip:8967` and create the administrator account straight away: until
+it exists, anyone who can reach the page can create it. There is nothing to manage yet once signed in.
 
 **Home network only.** This is plain HTTP, so passwords and sessions can be read by someone on
 the network. Do not forward the port on your router

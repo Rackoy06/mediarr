@@ -11,7 +11,6 @@
 
   let { onsignedin, onexists, onwrongaddress }: Props = $props();
 
-  let code = $state("");
   let username = $state("");
   let password = $state("");
   let repeated = $state("");
@@ -28,10 +27,6 @@
     switch (result.kind) {
       case "refused":
         return result.message;
-      case "wrong-code":
-        return "That is not the setup code. Use the newest one in Mediarr’s log.";
-      case "expired":
-        return "That setup code has expired. Restart Mediarr and use the new one from its log.";
       case "wait":
         return "Another attempt is being checked. Try again.";
       case "unavailable":
@@ -58,10 +53,10 @@
     }
     busy = true;
     problem = "";
-    const result = await createAccount(code, username, password);
+    const result = await createAccount(username, password);
     busy = false;
     if (result.kind === "signed-in") {
-      code = username = password = repeated = "";
+      username = password = repeated = "";
       onsignedin(result.username);
     } else if (result.kind === "exists") {
       onexists();
@@ -76,9 +71,10 @@
 </script>
 
 <h2 bind:this={heading} tabindex="-1">Create your account</h2>
-<p>
-  This will be the administrator. Enter the setup code from Mediarr’s log: in
-  Dockge, it is in the container’s log, after “Mediarr setup code”.
+<p>This will be the administrator, and the only account for now.</p>
+<p class="warning">
+  Whoever creates this account first controls Mediarr, so do it before telling
+  anyone else the address.
 </p>
 <p class="warning">
   Only for your home network. This page is not encrypted, so someone on the same
@@ -87,17 +83,6 @@
 
 <!-- The fields have no names, so a submitted form would carry nothing. -->
 <form method="post" onsubmit={submit}>
-  <label for="code">Setup code</label>
-  <input
-    id="code"
-    type="text"
-    autocomplete="off"
-    autocapitalize="characters"
-    spellcheck="false"
-    required
-    readonly={busy}
-    bind:value={code}
-  />
   <label for="new-username">User name</label>
   <input
     id="new-username"

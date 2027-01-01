@@ -6,7 +6,7 @@ Notable changes are recorded here. No version has been released, and the version
 
 ### Added
 
-- Sign-in for a home network, switched on with `MEDIARR_SIGNIN=lan`: create the first account in the browser with a setup code from the log, then sign in. Plain HTTP ([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)).
+- Sign-in for a home network, switched on with `MEDIARR_SIGNIN=lan`: the first person to open Mediarr creates the administrator account, then signs in. Plain HTTP ([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)).
 - First runnable foundation: a Rust server with `GET /api/v1/health`, JSON API errors, an embedded Svelte status page, configuration directory validation, bounded connections and graceful shutdown.
 - Response writes that stall for 30 seconds end the connection, and writes are capped at 64 KiB.
 - Default port 8967, with optional automatic assignment through `MEDIARR_BIND` port 0 or Docker.

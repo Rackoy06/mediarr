@@ -131,24 +131,6 @@ fn a_network_session_outlasts_a_week_of_use_but_not_a_week_unused() {
 }
 
 #[test]
-fn setup_codes_are_grouped_distinct_and_read_leniently() {
-    let now = Now::read();
-    let (code, written) = Code::new(now).unwrap();
-    assert_ne!(written, Code::new(now).unwrap().1);
-    assert_eq!(written.len(), 19);
-    for group in written.split('-') {
-        assert_eq!(group.len(), 4);
-        assert!(group.bytes().all(|byte| CODE_ALPHABET.contains(&byte)));
-    }
-    assert!(code.matches(&written));
-    assert!(code.matches(&format!(" {} ", written.to_lowercase().replace('-', ""))));
-    assert!(!code.matches(&written[..18]));
-    assert!(!code.matches(&format!("{written}0")));
-    assert!(!code.expired(after(now, CODE_LIFETIME.as_secs() - 1)));
-    assert!(code.expired(after(now, CODE_LIFETIME.as_secs())));
-}
-
-#[test]
 fn tokens_have_one_written_form() {
     let token = random().unwrap();
     assert_ne!(token, random().unwrap());
