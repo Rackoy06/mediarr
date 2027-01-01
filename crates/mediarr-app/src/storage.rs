@@ -527,7 +527,11 @@ pub(crate) fn new_private_file(path: &Path) -> io::Result<fs::File> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    let file = options.open(path)?;
+    // A NAS access list can widen what was asked for. The file is this call's own and
+    // still empty; where it cannot be narrowed, the caller's check says so.
+    let _ = set_mode(&file, 0o600);
+    Ok(file)
 }
 
 /// Like [`open`], for a command that will store a password hash. Under the lock, and
