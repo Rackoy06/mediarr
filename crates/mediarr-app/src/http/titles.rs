@@ -30,6 +30,7 @@ pub(super) fn routes(tmdb: Arc<Tmdb>) -> Router<Arc<SignIn>> {
     let (seen, saved, removed) = (shared(), shared(), shared());
     let (searched, shown, listed, pictured) = (shared(), shared(), shared(), shared());
     let popular = shared();
+    let (described, widened) = (shared(), shared());
     Router::new()
         .route(
             "/api/v1/metadata",
@@ -52,6 +53,14 @@ pub(super) fn routes(tmdb: Arc<Tmdb>) -> Router<Arc<SignIn>> {
         .route(
             "/api/v1/titles/show/{id}/season/{number}",
             get(move |state, headers, ids| episodes(state, headers, ids, Arc::clone(&listed))),
+        )
+        .route(
+            "/api/v1/details/{kind}/{id}",
+            get(move |state, headers, ids| details(state, headers, ids, Arc::clone(&described))),
+        )
+        .route(
+            "/api/v1/backdrops/{file}",
+            get(move |state, headers, file| backdrop(state, headers, file, Arc::clone(&widened))),
         )
         .route(
             "/api/v1/posters/{file}",
@@ -131,6 +140,39 @@ struct Episode {
     name: String,
     #[cfg_attr(test, schema(required = true))]
     aired: Option<String>,
+}
+
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[derive(Serialize)]
+struct Details {
+    title: Title,
+    tagline: String,
+    /// TMDB users' average out of 100.
+    #[cfg_attr(test, schema(required = true))]
+    score: Option<u8>,
+    votes: u32,
+    /// Minutes, for a film.
+    #[cfg_attr(test, schema(required = true))]
+    runtime: Option<u32>,
+    genres: Vec<String>,
+    /// The directors of a film, or the creators of a show.
+    makers: Vec<String>,
+    /// For `/api/v1/backdrops/{file}`.
+    #[cfg_attr(test, schema(required = true))]
+    backdrop: Option<String>,
+    cast: Vec<Person>,
+    /// What TMDB recommends to whoever liked this.
+    similar: Vec<Title>,
+}
+
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[derive(Serialize)]
+struct Person {
+    name: String,
+    role: String,
+    /// For `/api/v1/posters/{file}`.
+    #[cfg_attr(test, schema(required = true))]
+    photo: Option<String>,
 }
 
 fn failed(problem: Error) -> Response {
@@ -342,24 +384,94 @@ pub(super) async fn search(
     titles(found)
 }
 
+fn shown_as(title: tmdb::Title) -> Title {
+    Title {
+        kind: match title.kind {
+            Kind::Movie => "movie",
+            Kind::Show => "show",
+        },
+        id: title.id,
+        title: title.title,
+        year: title.year,
+        overview: title.overview,
+        poster: title.poster,
+        anime: title.anime,
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get, path = "/api/v1/details/{kind}/{id}",
+    description = "One film or show, with its cast and what TMDB recommends beside it.",
+    security(("session" = [])),
+    params(
+        ("kind" = String, Path, description = "`movie` or `show`"),
+        ("id" = String, Path, description = "TMDB's number for it")
+    ),
+    responses(
+        (status = 200, description = "What TMDB says of it", body = Details),
+        (status = 400, description = "Error: invalid_request", body = ErrorEnvelope),
+        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
+        (status = 409, description = "Error: metadata_not_set, search_busy", body = ErrorEnvelope),
+        (status = 429, description = "Error: search_waiting", body = ErrorEnvelope),
+        (status = 502, description = "Error: metadata_unreachable, metadata_refused, metadata_failed", body = ErrorEnvelope),
+        (status = 504, description = "Error: search_timed_out", body = ErrorEnvelope),
+    ),
+))]
+pub(super) async fn details(
+    State(state): State<Arc<SignIn>>,
+    headers: HeaderMap,
+    Path((kind, id)): Path<(String, String)>,
+    tmdb: Arc<Tmdb>,
+) -> Response {
+    if let Err(error) = session(&state, &headers) {
+        return error.into_response();
+    }
+    let kind = match kind.as_str() {
+        "movie" => Kind::Movie,
+        "show" => Kind::Show,
+        _ => return INVALID_REQUEST.into_response(),
+    };
+    let id = match number(&id) {
+        Ok(id) => id,
+        Err(error) => return error.into_response(),
+    };
+    let found = tmdb.details(kind, id).await;
+    if let Err(error) = session(&state, &headers) {
+        return error.into_response();
+    }
+    match found {
+        Ok(found) => {
+            let details = Details {
+                title: shown_as(found.title),
+                tagline: found.tagline,
+                score: found.score,
+                votes: found.votes,
+                runtime: found.runtime,
+                genres: found.genres,
+                makers: found.makers,
+                backdrop: found.backdrop,
+                cast: found
+                    .cast
+                    .into_iter()
+                    .map(|person| Person {
+                        name: person.name,
+                        role: person.role,
+                        photo: person.photo,
+                    })
+                    .collect(),
+                similar: found.similar.into_iter().map(shown_as).collect(),
+            };
+            (no_store(), Json(details)).into_response()
+        }
+        Err(problem) => failed(problem),
+    }
+}
+
 fn titles(found: Result<Vec<tmdb::Title>, Error>) -> Response {
     match found {
         Ok(found) => {
-            let titles = found
-                .into_iter()
-                .map(|title| Title {
-                    kind: match title.kind {
-                        Kind::Movie => "movie",
-                        Kind::Show => "show",
-                    },
-                    id: title.id,
-                    title: title.title,
-                    year: title.year,
-                    overview: title.overview,
-                    poster: title.poster,
-                    anime: title.anime,
-                })
-                .collect();
+            let titles = found.into_iter().map(shown_as).collect();
             (no_store(), Json(Titles { titles })).into_response()
         }
         Err(problem) => failed(problem),
@@ -517,13 +629,43 @@ pub(super) async fn poster(
     if let Err(error) = session(&state, &headers) {
         return error.into_response();
     }
-    match tmdb.poster(&file).await {
-        Ok(poster) => {
+    picture(tmdb.poster(&file).await)
+}
+
+#[cfg_attr(test, utoipa::path(
+    get, path = "/api/v1/backdrops/{file}",
+    description = "The wide picture behind a title, fetched from TMDB.",
+    security(("session" = [])),
+    params(("file" = String, Path, description = "As a title's details named it")),
+    responses(
+        (status = 200, description = "A JPEG or PNG"),
+        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
+        (status = 409, description = "Error: metadata_not_set, search_busy", body = ErrorEnvelope),
+        (status = 502, description = "Error: metadata_unreachable, metadata_refused, metadata_failed", body = ErrorEnvelope),
+        (status = 504, description = "Error: search_timed_out", body = ErrorEnvelope),
+    ),
+))]
+pub(super) async fn backdrop(
+    State(state): State<Arc<SignIn>>,
+    headers: HeaderMap,
+    Path(file): Path<String>,
+    tmdb: Arc<Tmdb>,
+) -> Response {
+    if let Err(error) = session(&state, &headers) {
+        return error.into_response();
+    }
+    picture(tmdb.backdrop(&file).await)
+}
+
+fn picture(found: Result<tmdb::Poster, Error>) -> Response {
+    match found {
+        Ok(found) => {
             let headers = [
-                (header::CONTENT_TYPE, poster.kind),
+                (header::CONTENT_TYPE, found.kind),
                 (header::CACHE_CONTROL, "private, max-age=86400"),
             ];
-            (headers, poster.bytes).into_response()
+            (headers, found.bytes).into_response()
         }
         Err(problem) => failed(problem),
     }

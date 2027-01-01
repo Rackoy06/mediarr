@@ -67,9 +67,10 @@ jobs:
                       body = json.dumps({"appName": "Prowlarr", "version": "ci"}).encode()
                   else:
                       one = {"indexer": "ci", "protocol": "torrent", "size": 8}
+                      films, anime = [{"id": 2000}], [{"id": 5070}]
                       body = json.dumps([
-                          dict(one, title="File", seeders=2, downloadUrl=here + "/1/download?apikey=ci-key&link=a"),
-                          dict(one, title="Magnet", seeders=1, magnetUrl=magnet),
+                          dict(one, title="File", seeders=2, categories=anime, downloadUrl=here + "/1/download?apikey=ci-key&link=a"),
+                          dict(one, title="Magnet", seeders=1, categories=films, magnetUrl=magnet),
                       ]).encode()
                   self.send_response(200)
                   self.send_header("Content-Length", str(len(body)))
@@ -100,7 +101,15 @@ jobs:
           send("/api/v1/account", {"username": "sam", "password": "walnut-ferry-canary-4826"})
           send("/api/v1/session", {"username": "sam", "password": "walnut-ferry-canary-4826"})
           send("/api/v1/prowlarr", {"url": "http://prowlarr:9696", "api_key": "ci-key"})
-          send("/api/v1/downloader", {"url": "http://qbit:8080", "username": "admin", "password": password, "category": ""})
+          qbit = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+          def tell(path, **fields):
+              form = urllib.parse.urlencode(fields).encode()
+              qbit.open(urllib.request.Request("http://qbit:8080" + path, form, {"Referer": "http://qbit:8080"}))
+          tell("/api/v2/auth/login", username="admin", password=password)
+          for name in ("films", "anime"):
+              tell("/api/v2/torrents/createCategory", category=name)
+          send("/api/v1/downloader", {"url": "http://qbit:8080", "username": "admin", "password": password,
+                                      "films": "films", "shows": "", "anime": "anime"})
           releases = send("/api/v1/search", {"query": "anything"})["releases"]
           assert len(releases) == 2 and all(release["id"] for release in releases), releases
           for release in releases:
@@ -110,11 +119,9 @@ jobs:
               said = send("/api/v1/downloads", {"id": release["id"]})
               assert said == {"outcome": "already"}, (release["title"], said)
           # Asked directly: exactly those two are there.
-          qbit = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
-          form = urllib.parse.urlencode({"username": "admin", "password": password}).encode()
-          qbit.open(urllib.request.Request("http://qbit:8080/api/v2/auth/login", form, {"Referer": "http://qbit:8080"}))
           listed = json.load(qbit.open("http://qbit:8080/api/v2/torrents/info"))
-          assert len(listed) == 2, listed
+          # Each went to the category of what it is.
+          assert sorted(torrent["category"] for torrent in listed) == ["anime", "films"], listed
           try:
               urllib.request.urlopen("http://1.1.1.1/", timeout=5)
               sys.exit("this network reaches outside")

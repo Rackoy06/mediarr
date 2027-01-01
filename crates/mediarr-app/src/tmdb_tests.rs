@@ -137,6 +137,49 @@ async fn seasons_and_the_episodes_of_one_are_listed() {
     assert!(sent[2].starts_with("GET /3/tv/7/season/1 HTTP/1.1\r\n"));
 }
 
+#[tokio::test]
+async fn a_title_has_its_cast_and_what_to_watch_next() {
+    let directory = tempfile::tempdir().unwrap();
+    let (url, served) = server(vec![
+        ("200 OK", r#"{"success":true}"#),
+        (
+            "200 OK",
+            r#"{"id":5,"title":"Film","release_date":"2001-02-03","runtime":97,"vote_average":7.84,"vote_count":12,"backdrop_path":"/wide1.jpg","genres":[{"id":18,"name":"Drama"}],"credits":{"cast":[{"name":"Ann","character":"Hero","profile_path":"/face1.jpg"},{"name":"","character":"Nobody"}],"crew":[{"name":"Dee","job":"Director"},{"name":"Pat","job":"Editor"}]},"recommendations":{"results":[{"id":9,"title":"Next"}]}}"#,
+        ),
+        (
+            "200 OK",
+            r#"{"id":6,"name":"Show","vote_average":0.0,"vote_count":0,"created_by":[{"id":1,"name":"Cee"}],"aggregate_credits":{"cast":[{"name":"Bo","roles":[{"character":"Friend"}],"profile_path":"/../x.jpg"}]},"recommendations":{"results":[{"id":10,"media_type":"tv","name":"Another"}]}}"#,
+        ),
+    ]);
+    let tmdb = under_test(directory.path(), &url);
+    tmdb.connect(token()).await.unwrap();
+
+    let film = tmdb.details(Kind::Movie, 5).await.unwrap();
+    assert_eq!(
+        (film.score, film.runtime, film.backdrop.as_deref()),
+        (Some(78), Some(97), Some("wide1.jpg"))
+    );
+    assert_eq!(film.makers, ["Dee"]);
+    assert_eq!(film.cast.len(), 1);
+    assert_eq!(film.cast[0].role, "Hero");
+    assert_eq!(film.similar[0].kind, Kind::Movie);
+
+    let show = tmdb.details(Kind::Show, 6).await.unwrap();
+    assert_eq!((show.score, show.runtime), (None, None));
+    assert_eq!(show.makers, ["Cee"]);
+    assert_eq!(
+        (show.cast[0].role.as_str(), show.cast[0].photo.as_deref()),
+        ("Friend", None)
+    );
+    assert_eq!(show.similar[0].title, "Another");
+
+    let sent = served.join().unwrap();
+    assert!(sent[1].starts_with("GET /3/movie/5?append_to_response=credits,recommendations "));
+    assert!(
+        sent[2].starts_with("GET /3/tv/6?append_to_response=aggregate_credits,recommendations ")
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_poster_does_not_wait_its_turn_for_ever() {
     let directory = tempfile::tempdir().unwrap();

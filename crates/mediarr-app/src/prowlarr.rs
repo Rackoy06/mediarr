@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     outbound::{self, Client, Endpoint, encoded},
+    qbittorrent::Sort,
     secretfile::{self, Failed},
     torrent,
     torznab::ParseError,
@@ -94,9 +95,13 @@ pub struct Release {
     pub indexer: String,
     pub size: Option<u64>,
     pub seeders: Option<u32>,
+    /// Those still downloading: "peers".
+    pub leechers: Option<u32>,
     pub age_days: Option<u32>,
     /// `None` where there is nothing a torrent client could take.
     pub link: Option<Link>,
+    /// What its categories say it is, where they say.
+    pub sort: Option<Sort>,
 }
 
 #[derive(Deserialize)]
@@ -109,7 +114,28 @@ struct Listed {
     indexer: Option<String>,
     size: Option<i64>,
     seeders: Option<i64>,
+    leechers: Option<i64>,
     age: Option<i64>,
+    categories: Option<Vec<Category>>,
+}
+
+#[derive(Deserialize)]
+struct Category {
+    id: i64,
+}
+
+/// By the standard Newznab numbers: 5070 is anime, the 2000s films, the 5000s television.
+fn sort(categories: &[Category]) -> Option<Sort> {
+    let any = |range: std::ops::Range<i64>| categories.iter().any(|one| range.contains(&one.id));
+    if any(5070..5071) {
+        Some(Sort::Anime)
+    } else if any(2000..3000) {
+        Some(Sort::Film)
+    } else if any(5000..6000) {
+        Some(Sort::Show)
+    } else {
+        None
+    }
 }
 
 #[derive(Deserialize)]
@@ -439,8 +465,10 @@ fn releases(body: &[u8]) -> Result<Vec<(Release, Option<Sources>)>, ParseError> 
                     indexer: shown(release.indexer, 100),
                     size: release.size.and_then(|size| u64::try_from(size).ok()),
                     seeders: release.seeders.and_then(|count| u32::try_from(count).ok()),
+                    leechers: release.leechers.and_then(|count| u32::try_from(count).ok()),
                     age_days: release.age.and_then(|age| u32::try_from(age).ok()),
                     link: None,
+                    sort: sort(&release.categories.unwrap_or_default()),
                 };
                 (shown, sources)
             })

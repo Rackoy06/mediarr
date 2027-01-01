@@ -40,21 +40,67 @@ pub enum Error {
     Outbound(outbound::Error),
 }
 
+/// What a release is, which decides its category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Film,
+    Show,
+    Anime,
+}
+
+/// A qBittorrent category for each sort. Empty for qBittorrent's own default.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Categories {
+    #[serde(default)]
+    pub films: String,
+    #[serde(default)]
+    pub shows: String,
+    #[serde(default)]
+    pub anime: String,
+}
+
+impl Categories {
+    /// The one for what is being sent; none where that is not known.
+    pub fn of(&self, sort: Option<Sort>) -> &str {
+        match sort {
+            Some(Sort::Film) => &self.films,
+            Some(Sort::Show) => &self.shows,
+            Some(Sort::Anime) => &self.anime,
+            None => "",
+        }
+    }
+
+    fn all(&self) -> [&str; 3] {
+        [&self.films, &self.shows, &self.anime]
+    }
+
+    fn trimmed(&self) -> Self {
+        Self {
+            films: self.films.trim().to_owned(),
+            shows: self.shows.trim().to_owned(),
+            anime: self.anime.trim().to_owned(),
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     url: String,
     username: String,
     password: String,
+    /// The single category of an earlier version: read, never written.
+    #[serde(default, skip_serializing)]
     category: String,
+    #[serde(default)]
+    categories: Categories,
 }
 
 pub struct Settings {
     pub url: String,
     username: String,
     password: Zeroizing<String>,
-    /// Empty for qBittorrent's own default.
-    pub category: String,
+    pub categories: Categories,
     endpoint: Endpoint,
 }
 
@@ -154,15 +200,28 @@ impl QBittorrent {
         found
     }
 
-    fn settings(&self, stored: Stored) -> Result<Settings, Error> {
+    fn settings(&self, mut stored: Stored) -> Result<Settings, Error> {
+        // The earlier single category goes on applying to everything.
+        if !stored.category.is_empty() {
+            for one in [
+                &mut stored.categories.films,
+                &mut stored.categories.shows,
+                &mut stored.categories.anime,
+            ] {
+                if one.is_empty() {
+                    one.clone_from(&stored.category);
+                }
+            }
+        }
         let password = Zeroizing::new(stored.password);
         let fits = |text: &str| text.len() <= MAX_FIELD && !text.chars().any(char::is_control);
         if stored.url.len() > 512
             || stored.username.is_empty()
             || password.is_empty()
-            || ![&stored.username, password.as_str(), &stored.category]
-                .iter()
-                .all(|text| fits(text))
+            || ![stored.username.as_str(), password.as_str()]
+                .into_iter()
+                .chain(stored.categories.all())
+                .all(fits)
         {
             return Err(Error::Invalid);
         }
@@ -176,7 +235,7 @@ impl QBittorrent {
             url: stored.url,
             username: stored.username,
             password,
-            category: stored.category,
+            categories: stored.categories,
             endpoint,
         })
     }
@@ -188,7 +247,6 @@ impl QBittorrent {
             .map_err(|_| Error::Busy)
     }
 
-    /// Keeps the connection from changing, as a change keeps a send from starting.
     pub fn current(&self) -> Option<Arc<Settings>> {
         locked(&self.current).clone()
     }
@@ -269,13 +327,13 @@ impl QBittorrent {
         Ok(session)
     }
 
-    /// Saves the connection if it signs in and its category, if any, is there.
+    /// Saves the connection if it signs in and its categories, if any, are there.
     pub async fn connect(
         &self,
         url: &str,
         username: &str,
         password: Zeroizing<String>,
-        category: &str,
+        categories: &Categories,
     ) -> Result<(), Error> {
         let changing = Arc::clone(&self.changing)
             .try_acquire_owned()
@@ -284,16 +342,37 @@ impl QBittorrent {
             url: url.trim().trim_end_matches('/').to_owned(),
             username: username.trim().to_owned(),
             password: password.to_string(),
-            category: category.trim().to_owned(),
+            category: String::new(),
+            categories: categories.trimmed(),
         };
+        self.save(changing, stored).await
+    }
+
+    /// Changes the categories of the saved connection, keeping its sign-in.
+    pub async fn recategorise(&self, categories: &Categories) -> Result<(), Error> {
+        let changing = self.hold()?;
+        let current = self.current().ok_or(Error::NotSet)?;
+        let stored = Stored {
+            url: current.url.clone(),
+            username: current.username.clone(),
+            password: current.password.to_string(),
+            category: String::new(),
+            categories: categories.trimmed(),
+        };
+        self.save(changing, stored).await
+    }
+
+    async fn save(&self, changing: OwnedSemaphorePermit, stored: Stored) -> Result<(), Error> {
         let settings = self.settings(Stored {
             url: stored.url.clone(),
             username: stored.username.clone(),
-            password: password.to_string(),
-            category: stored.category.clone(),
+            password: stored.password.clone(),
+            category: String::new(),
+            categories: stored.categories.clone(),
         })?;
         let session = self.sign_in(&settings).await?;
-        self.category(&settings, &session).await?;
+        self.there(&settings, &session, &settings.categories.all())
+            .await?;
         let (directory, current) = (self.directory.clone(), Arc::clone(&self.current));
         tokio::task::spawn_blocking(move || {
             let _changing = changing;
@@ -339,13 +418,14 @@ impl QBittorrent {
         self.sign_in(settings).await
     }
 
-    /// An error where the chosen category is no longer in qBittorrent.
-    pub async fn category(
+    /// An error where a named category is not in qBittorrent.
+    pub async fn there(
         &self,
         settings: &Settings,
         session: &Zeroizing<String>,
+        categories: &[&str],
     ) -> Result<(), Error> {
-        if settings.category.is_empty() {
+        if categories.iter().all(|name| name.is_empty()) {
             return Ok(());
         }
         let listed = self
@@ -353,7 +433,10 @@ impl QBittorrent {
             .await?;
         let listed: serde_json::Map<String, serde_json::Value> =
             serde_json::from_slice(&listed).map_err(|_| Error::Failed)?;
-        if listed.contains_key(&settings.category) {
+        if categories
+            .iter()
+            .all(|name| name.is_empty() || listed.contains_key(*name))
+        {
             Ok(())
         } else {
             Err(Error::NoCategory)
@@ -385,6 +468,7 @@ impl QBittorrent {
         settings: &Settings,
         session: &Zeroizing<String>,
         payload: &Payload,
+        category: &str,
     ) -> Result<Added, Error> {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| Error::Failed)?;
@@ -394,7 +478,7 @@ impl QBittorrent {
             cookie: Some(session.clone()),
             body: Some((
                 format!("multipart/form-data; boundary={boundary}"),
-                multipart(&boundary, payload, &settings.category),
+                multipart(&boundary, payload, category),
             )),
         };
         let client = self.client().await?;
@@ -412,5 +496,22 @@ impl QBittorrent {
             ) => return Err(Error::Outbound(error)),
             _ => Added::Unknown,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_earlier_single_category_goes_on_applying_to_everything() {
+        let directory = tempfile::tempdir().unwrap();
+        let old = r#"{"url":"http://qbit:8080","username":"a","password":"b","category":"media"}"#;
+        let stored: Stored = serde_json::from_str(old).unwrap();
+        let settings = QBittorrent::new(directory.path()).settings(stored).unwrap();
+        for sort in [Sort::Film, Sort::Show, Sort::Anime] {
+            assert_eq!(settings.categories.of(Some(sort)), "media");
+        }
+        assert_eq!(settings.categories.of(None), "");
     }
 }

@@ -73,7 +73,9 @@ beforeEach(() => {
     "GET /api/v1/setup": [overview("defaults")],
     "GET /api/v1/prowlarr": [json(200, { url: null })],
     "GET /api/v1/metadata": [json(200, { configured: false })],
-    "GET /api/v1/downloader": [json(200, { url: null, category: "" })],
+    "GET /api/v1/downloader": [
+      json(200, { url: null, films: "", shows: "", anime: "" }),
+    ],
     "GET /api/v1/system": [details(5)],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
@@ -974,7 +976,9 @@ describe("Prowlarr", () => {
     await send("Film or show");
     await waitFor(() => screen.getByText("1 result."));
     screen.getByText("<img src=x>");
-    screen.getByText("Mine · 2.0 GiB · 7 seeders · 3 days old");
+    for (const said of ["Mine", "2.0 GiB", "7", "3 days"]) {
+      expect(page()).toContain(said);
+    }
     expect(document.querySelector("img")).toBeNull();
   });
 });
@@ -985,6 +989,7 @@ describe("titles", () => {
     indexer: "Mine",
     size: "1024",
     seeders: 3,
+    leechers: 1,
     age_days: 1,
     id: null,
   };
@@ -1024,7 +1029,10 @@ describe("titles", () => {
     replies["GET /api/v1/titles/show/1/season/1"] = [
       json(200, { episodes: [{ number: 2, name: "Two", aired: null }] }),
     ];
-    replies["POST /api/v1/search"] = [json(200, { releases: [release] })];
+    replies["POST /api/v1/search"] = [
+      json(200, { releases: [{ ...release, id: "abc" }] }),
+    ];
+    replies["POST /api/v1/downloads"] = [json(200, { outcome: "added" })];
     render(App);
     const input = await screen.findByLabelText("Title");
     await fireEvent.input(input, { target: { value: "same name" } });
@@ -1052,12 +1060,68 @@ describe("titles", () => {
       )?.[1]?.body,
     ).toBe(JSON.stringify({ query: "Same <b>Name</b> S01" }));
     request.mockClear();
+    await fireEvent.click(button("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await fireEvent.click(button("Find releases of episode 2"));
     await shows("Show S01E02 1080p");
+    await fireEvent.click(button("Download Show S01E02 1080p"));
+    await fireEvent.click(button("Confirm: send to qBittorrent"));
+    await shows("Added to qBittorrent.");
+    expect(
+      request.mock.calls.find(
+        ([path]) => String(path) === "/api/v1/downloads",
+      )?.[1]?.body,
+    ).toBe(JSON.stringify({ id: "abc", kind: "anime" }));
     const sent = request.mock.calls.find(
       ([path]) => String(path) === "/api/v1/search",
     )?.[1]?.body as string;
     expect(JSON.parse(sent)).toEqual({ query: "Same <b>Name</b> S01E02" });
+  });
+
+  it("shows a title's cast and rating, and follows a recommendation and back", async () => {
+    const about = (id: number, name: string, over: object = {}) =>
+      json(200, {
+        title: { ...title("movie", id), title: name, overview: `${name}.` },
+        tagline: "",
+        score: 78,
+        votes: 1200,
+        runtime: 97,
+        genres: ["Drama"],
+        makers: ["Dee"],
+        backdrop: "wide1.jpg",
+        cast: [{ name: "Ann", role: "Hero", photo: null }],
+        similar: [],
+        ...over,
+      });
+    replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["GET /api/v1/titles/trending"] = [
+      json(200, { titles: [{ ...title("movie", 1), title: "First" }] }),
+    ];
+    replies["GET /api/v1/details/movie/1"] = [
+      about(1, "First", {
+        similar: [{ ...title("movie", 2), title: "Second" }],
+      }),
+    ];
+    replies["GET /api/v1/details/movie/2"] = [
+      about(2, "Second", { score: null, cast: [] }),
+    ];
+    render(App);
+    await fireEvent.click(await screen.findByRole("button", { name: /First/ }));
+    await shows("★ 7.8 / 10 from 1,200 votes on TMDB");
+    expect(page()).toContain("1h 37m");
+    expect(page()).toContain("Directed by Dee");
+    expect(page()).toContain("Ann Hero");
+    expect(
+      document.querySelector('img[src="/api/v1/backdrops/wide1.jpg"]'),
+    ).not.toBeNull();
+
+    await fireEvent.click(button(/Second/));
+    await shows("Second.");
+    expect(page()).not.toContain("★");
+    await fireEvent.click(button("Back"));
+    await shows("First.");
+    await fireEvent.click(button("Back to results"));
+    await shows("Trending this week");
   });
 
   it("says to connect Prowlarr when releases cannot be asked for", async () => {
@@ -1091,13 +1155,14 @@ describe("downloading", () => {
     indexer: "Mine",
     size: null,
     seeders: null,
+    leechers: null,
     age_days: null,
     id: "abc",
   };
 
   it("connects qBittorrent, keeping no copy of the password", async () => {
     replies["POST /api/v1/downloader"] = [
-      json(200, { url: "http://qbit:8080", category: "" }),
+      json(200, { url: "http://qbit:8080", films: "", shows: "", anime: "" }),
     ];
     render(App);
     await visit("Releases");
@@ -1112,6 +1177,59 @@ describe("downloading", () => {
     );
     await shows("qBittorrent is connected.");
     expect(document.body.innerHTML).not.toContain("canary-password");
+  });
+
+  it("saves a category for each sort without the password again", async () => {
+    replies["GET /api/v1/downloader"] = [
+      json(200, { url: "http://qbit:8080", films: "f", shows: "", anime: "" }),
+    ];
+    replies["POST /api/v1/downloader/categories"] = [
+      json(200, {
+        url: "http://qbit:8080",
+        films: "f",
+        shows: "tv",
+        anime: "",
+      }),
+    ];
+    render(App);
+    await visit("Releases");
+    const shows_ = await screen.findByLabelText("TV category (optional)");
+    await fireEvent.input(shows_, { target: { value: "tv" } });
+    await fireEvent.submit(shows_.closest("form") as HTMLFormElement);
+    await shows("Categories saved.");
+    const sent = request.mock.calls.find(
+      ([path]) => String(path) === "/api/v1/downloader/categories",
+    )?.[1]?.body as string;
+    expect(JSON.parse(sent)).toEqual({ films: "f", shows: "tv", anime: "" });
+  });
+
+  it("sorts releases by size and by seeds", async () => {
+    const one = (name: string, size: string, seeders: number) => ({
+      ...found,
+      id: name,
+      title: `${name} 1080p WEB-DL`,
+      size,
+      seeders,
+    });
+    replies["GET /api/v1/prowlarr"] = [json(200, { url: "http://p:9696" })];
+    replies["POST /api/v1/search"] = [
+      json(200, {
+        releases: [one("Big", "9000", 50), one("Small", "100", 2)],
+      }),
+    ];
+    render(App);
+    await visit("Releases");
+    const input = await screen.findByLabelText("Film or show");
+    await fireEvent.input(input, { target: { value: "x" } });
+    await fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await screen.findByRole("table", { name: "Releases" });
+    const first = () => document.querySelector("tbody .title")?.textContent;
+    expect(first()).toBe("Big 1080p WEB-DL");
+    expect(page()).toContain("1080p WEB-DL");
+    await fireEvent.click(button("Size"));
+    expect(first()).toBe("Small 1080p WEB-DL");
+    await fireEvent.click(button(/^Seeds/));
+    expect(first()).toBe("Big 1080p WEB-DL");
   });
 
   it("sends a release only once confirmed", async () => {

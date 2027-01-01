@@ -8,6 +8,9 @@ Notable changes are recorded here. No version has been released, and the version
 
 - One search for films, shows and anime, with posters, seasons and episodes, and releases from your Prowlarr when you ask ([ADR-019](docs/decisions/ADR-019-title-search.md)). Needs your own TMDB token. Nothing is downloaded.
 - The signed-in pages are split into Titles, Releases and System.
+- A page for each film and show: wide picture, TMDB rating, description, cast and recommendations.
+- Releases open in a window over the page, with size, seeds, peers, age and picture quality, sortable.
+- A separate qBittorrent category for films, TV and anime. An earlier single category carries over to all three.
 - A button to search for a whole season.
 - A new layout with a sidebar, and this week's trending titles before a search.
 - A Download button that sends a torrent to your qBittorrent once you confirm ([ADR-020](docs/decisions/ADR-020-qbittorrent-handoff.md)). Usenet releases are not offered.

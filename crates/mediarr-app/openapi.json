@@ -115,6 +115,202 @@
         }
       }
     },
+    "/api/v1/backdrops/{file}": {
+      "get": {
+        "tags": [
+          "crate::http::titles"
+        ],
+        "description": "The wide picture behind a title, fetched from TMDB.",
+        "operationId": "backdrop",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "As a title's details named it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A JPEG or PNG"
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: metadata_not_set, search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: metadata_unreachable, metadata_refused, metadata_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Error: search_timed_out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/details/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "crate::http::titles"
+        ],
+        "description": "One film or show, with its cast and what TMDB recommends beside it.",
+        "operationId": "details",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`movie` or `show`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "TMDB's number for it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What TMDB says of it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Details"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: metadata_not_set, search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error: search_waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: metadata_unreachable, metadata_refused, metadata_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Error: search_timed_out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/diagnostics/database-check": {
       "get": {
         "tags": [],
@@ -559,6 +755,132 @@
           },
           "409": {
             "description": "Error: search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: downloader_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/downloader/categories": {
+      "post": {
+        "tags": [
+          "crate::http::downloads"
+        ],
+        "description": "Changes the categories of the saved connection.",
+        "operationId": "recategorise",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recategorise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Downloader"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request, downloader_category",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Error: request_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: downloader_not_set, search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: downloader_unreachable, downloader_refused, downloader_failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2510,14 +2832,22 @@
           "url",
           "username",
           "password",
-          "category"
+          "films",
+          "shows",
+          "anime"
         ],
         "properties": {
-          "category": {
+          "anime": {
+            "type": "string"
+          },
+          "films": {
             "type": "string",
-            "description": "A category that already exists in qBittorrent, or empty."
+            "description": "A category that already exists in qBittorrent, or empty, as are the other two."
           },
           "password": {
+            "type": "string"
+          },
+          "shows": {
             "type": "string"
           },
           "url": {
@@ -2576,16 +2906,103 @@
         },
         "additionalProperties": false
       },
+      "Details": {
+        "type": "object",
+        "required": [
+          "title",
+          "tagline",
+          "score",
+          "votes",
+          "runtime",
+          "genres",
+          "makers",
+          "backdrop",
+          "cast",
+          "similar"
+        ],
+        "properties": {
+          "backdrop": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `/api/v1/backdrops/{file}`."
+          },
+          "cast": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            }
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "makers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The directors of a film, or the creators of a show."
+          },
+          "runtime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes, for a film.",
+            "minimum": 0
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "TMDB users' average out of 100.",
+            "minimum": 0
+          },
+          "similar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Title"
+            },
+            "description": "What TMDB recommends to whoever liked this."
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Title"
+          },
+          "votes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Downloader": {
         "type": "object",
         "required": [
           "url",
-          "category"
+          "films",
+          "shows",
+          "anime"
         ],
         "properties": {
-          "category": {
+          "anime": {
+            "type": "string"
+          },
+          "films": {
             "type": "string",
-            "description": "Empty for qBittorrent's own default."
+            "description": "Empty for qBittorrent's own default, as are the other two."
+          },
+          "shows": {
+            "type": "string"
           },
           "url": {
             "type": [
@@ -2799,6 +3216,13 @@
           "id": {
             "type": "string",
             "description": "As a search gave it."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`movie`, `show` or `anime`, where the reader chose a title. Otherwise the release's\nown categories decide."
           }
         },
         "additionalProperties": false
@@ -2874,6 +3298,29 @@
           "test_fixture"
         ]
       },
+      "Person": {
+        "type": "object",
+        "required": [
+          "name",
+          "role",
+          "photo"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "photo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `/api/v1/posters/{file}`."
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
       "Query": {
         "type": "object",
         "required": [
@@ -2887,6 +3334,26 @@
         },
         "additionalProperties": false
       },
+      "Recategorise": {
+        "type": "object",
+        "required": [
+          "films",
+          "shows",
+          "anime"
+        ],
+        "properties": {
+          "anime": {
+            "type": "string"
+          },
+          "films": {
+            "type": "string"
+          },
+          "shows": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Release": {
         "type": "object",
         "description": "No link, address or identifier.",
@@ -2895,6 +3362,7 @@
           "indexer",
           "size",
           "seeders",
+          "leechers",
           "age_days",
           "id"
         ],
@@ -2916,6 +3384,15 @@
           },
           "indexer": {
             "type": "string"
+          },
+          "leechers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Others still downloading it.",
+            "minimum": 0
           },
           "seeders": {
             "type": [

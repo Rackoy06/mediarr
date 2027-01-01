@@ -129,6 +129,8 @@ async fn a_search_keeps_no_link_and_no_echo_of_the_key() {
                 seeders: Some(90),
                 age_days: None,
                 link: None,
+                leechers: None,
+                sort: None,
             },
             Release {
                 title: "Few".to_owned(),
@@ -137,6 +139,8 @@ async fn a_search_keeps_no_link_and_no_echo_of_the_key() {
                 seeders: Some(1),
                 age_days: Some(2),
                 link: None,
+                leechers: None,
+                sort: None,
             },
         ]
     );
@@ -213,4 +217,21 @@ async fn a_save_its_caller_leaves_still_finishes_before_anything_else_changes() 
     prowlarr.forget().await.unwrap();
     assert!(!directory.path().join(FILE).exists());
     assert_eq!(prowlarr.url(), None);
+}
+
+#[test]
+fn the_categories_say_what_a_release_is() {
+    let body = br#"[{"title":"a","categories":[{"id":2040}]},{"title":"b","categories":[{"id":5040}]},{"title":"c","categories":[{"id":5000},{"id":5070}]},{"title":"d","categories":[{"id":100001}]},{"title":"e"}]"#;
+    let found = releases(body).unwrap();
+    let sorts: Vec<_> = found.iter().map(|(release, _)| release.sort).collect();
+    assert_eq!(
+        sorts,
+        [
+            Some(Sort::Film),
+            Some(Sort::Show),
+            Some(Sort::Anime),
+            None,
+            None
+        ]
+    );
 }

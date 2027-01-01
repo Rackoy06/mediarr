@@ -7,6 +7,7 @@ use std::{
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::qbittorrent::Categories;
 
 const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 const SESSION: Token = [7; 32];
@@ -125,7 +126,12 @@ async fn ready(qbit: impl FnOnce(&str) -> Vec<Reply>, noted: bool) -> Ready {
     let downloads = Arc::new(downloads);
     downloads
         .client
-        .connect(&url, "admin", Zeroizing::new(PASSWORD.to_owned()), "")
+        .connect(
+            &url,
+            "admin",
+            Zeroizing::new(PASSWORD.to_owned()),
+            &Categories::default(),
+        )
         .await
         .unwrap();
     if noted {
@@ -142,7 +148,7 @@ async fn ready(qbit: impl FnOnce(&str) -> Vec<Reply>, noted: bool) -> Ready {
         .link
         .clone()
         .unwrap();
-    let id = downloads.offer(SESSION, link).unwrap();
+    let id = downloads.offer(SESSION, link, None).unwrap();
     indexed.join().unwrap();
     Ready {
         directory,
@@ -156,10 +162,10 @@ async fn grab(qbit: Vec<Reply>) -> (Result<Outcome, Error>, Vec<String>, Vec<Rec
     let ready = ready(|_| qbit, false).await;
     // Another session may not use it.
     assert_eq!(
-        ready.downloads.grab([8; 32], &ready.id).await,
+        ready.downloads.grab([8; 32], &ready.id, None).await,
         Err(Error::Gone)
     );
-    let outcome = ready.downloads.grab(SESSION, &ready.id).await;
+    let outcome = ready.downloads.grab(SESSION, &ready.id, None).await;
     let records = ready.records();
     (outcome, ready.served.join().unwrap(), records)
 }
@@ -264,13 +270,13 @@ async fn one_never_seen_is_looked_for_and_not_sent_again() {
     let second = with_sign_in(vec![ok(r#"[{"hash":"x"}]"#)]);
     let ready = ready(|_| [first, second].concat(), true).await;
     assert_eq!(
-        ready.downloads.grab(SESSION, &ready.id).await,
+        ready.downloads.grab(SESSION, &ready.id, None).await,
         Err(Error::Unknown)
     );
     assert!(!ready.records()[0].added);
     // Once it is listed the note is settled.
     assert_eq!(
-        ready.downloads.grab(SESSION, &ready.id).await,
+        ready.downloads.grab(SESSION, &ready.id, None).await,
         Ok(Outcome::AlreadyThere)
     );
     assert!(ready.records()[0].added);
@@ -285,8 +291,8 @@ async fn two_clicks_at_once_send_it_once() {
     )
     .await;
     let (one, two) = tokio::join!(
-        ready.downloads.grab(SESSION, &ready.id),
-        ready.downloads.grab(SESSION, &ready.id)
+        ready.downloads.grab(SESSION, &ready.id, None),
+        ready.downloads.grab(SESSION, &ready.id, None)
     );
     let mut outcomes = [one, two];
     outcomes.sort_by_key(Result::is_err);

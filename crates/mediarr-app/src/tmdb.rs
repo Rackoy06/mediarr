@@ -26,6 +26,12 @@ const TEMPORARY: &str = "tmdb.json.tmp";
 const API: &str = "https://api.themoviedb.org";
 const IMAGES: &str = "https://image.tmdb.org";
 const POSTER_PATH: &str = "/t/p/w342/";
+/// The wide picture behind a title.
+const BACKDROP_PATH: &str = "/t/p/w780/";
+const MAX_CAST: usize = 18;
+const MAX_SIMILAR: usize = 12;
+const MAX_GENRES: usize = 10;
+const MAX_MAKERS: usize = 5;
 const MAX_TITLES: usize = 40;
 const MAX_SEASONS: usize = 200;
 const MAX_EPISODES: usize = 2000;
@@ -63,6 +69,32 @@ pub struct Title {
     /// The file name TMDB gave, checked.
     pub poster: Option<String>,
     pub anime: bool,
+}
+
+/// What a title's own page shows.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Details {
+    pub title: Title,
+    pub tagline: String,
+    /// TMDB users' average out of 100, once anyone has voted.
+    pub score: Option<u8>,
+    pub votes: u32,
+    /// Minutes, for a film.
+    pub runtime: Option<u32>,
+    pub genres: Vec<String>,
+    /// The directors of a film, or the creators of a show.
+    pub makers: Vec<String>,
+    pub backdrop: Option<String>,
+    pub cast: Vec<Person>,
+    /// What TMDB recommends to whoever liked this.
+    pub similar: Vec<Title>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Person {
+    pub name: String,
+    pub role: String,
+    pub photo: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -251,7 +283,7 @@ impl Tmdb {
         Ok(found
             .results
             .into_iter()
-            .filter_map(Listed::title)
+            .filter_map(|listed| listed.title(None))
             .take(MAX_TITLES)
             .collect())
     }
@@ -265,9 +297,23 @@ impl Tmdb {
         Ok(found
             .results
             .into_iter()
-            .filter_map(Listed::title)
+            .filter_map(|listed| listed.title(None))
             .take(MAX_TITLES)
             .collect())
+    }
+
+    pub async fn details(&self, kind: Kind, id: u32) -> Result<Details, Error> {
+        let endpoint = self.current()?;
+        let (path, credits) = match kind {
+            Kind::Movie => ("movie", "credits"),
+            // A show's cast over all its seasons.
+            Kind::Show => ("tv", "aggregate_credits"),
+        };
+        let target = format!("/3/{path}/{id}?append_to_response={credits},recommendations");
+        let found: Full = self.ask(&endpoint, target).await?;
+        found
+            .details(kind)
+            .ok_or(Error::Outbound(outbound::Error::Protocol))
     }
 
     pub async fn seasons(&self, show: u32) -> Result<Vec<Season>, Error> {
@@ -304,6 +350,14 @@ impl Tmdb {
 
     /// A poster by the file name a lookup gave. Only while TMDB is set up.
     pub async fn poster(&self, file: &str) -> Result<Poster, Error> {
+        self.picture(POSTER_PATH, file).await
+    }
+
+    pub async fn backdrop(&self, file: &str) -> Result<Poster, Error> {
+        self.picture(BACKDROP_PATH, file).await
+    }
+
+    async fn picture(&self, path: &str, file: &str) -> Result<Poster, Error> {
         self.current()?;
         if !is_poster(file) {
             return Err(Error::Outbound(outbound::Error::Address));
@@ -313,7 +367,7 @@ impl Tmdb {
             .map_err(|_| Error::Busy)?
             .map_err(|_| Error::Busy)?;
         let client = self.client().await?;
-        let target = format!("{POSTER_PATH}{file}");
+        let target = format!("{path}{file}");
         // Holding a slot, one of the endpoints is free.
         for endpoint in &self.posters {
             match client.json(endpoint, target.clone(), raster).await {
@@ -332,6 +386,12 @@ fn is_poster(file: &str) -> bool {
             && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
             && matches!(kind, "jpg" | "png")
     })
+}
+
+/// The checked file name in a path TMDB gave.
+fn image(path: Option<String>) -> Option<String> {
+    path.and_then(|path| path.strip_prefix('/').map(str::to_owned))
+        .filter(|file| is_poster(file))
 }
 
 /// A JPEG or PNG by its first bytes, whatever the reply called itself.
@@ -375,7 +435,7 @@ struct Found {
 #[derive(Deserialize)]
 struct Listed {
     id: u32,
-    media_type: String,
+    media_type: Option<String>,
     title: Option<String>,
     name: Option<String>,
     release_date: Option<String>,
@@ -388,8 +448,13 @@ struct Listed {
 }
 
 impl Listed {
-    fn title(self) -> Option<Title> {
-        let (kind, title, date) = match self.media_type.as_str() {
+    /// `page` says what is listed where TMDB leaves it out.
+    fn title(self, page: Option<Kind>) -> Option<Title> {
+        let said = self.media_type.as_deref().or(page.map(|kind| match kind {
+            Kind::Movie => "movie",
+            Kind::Show => "tv",
+        }))?;
+        let (kind, title, date) = match said {
             "movie" => (Kind::Movie, self.title, self.release_date),
             "tv" => (Kind::Show, self.name, self.first_air_date),
             _ => return None,
@@ -404,12 +469,141 @@ impl Listed {
             title,
             year: date.and_then(|date| date.get(..4)?.parse().ok()),
             overview: clean(self.overview, MAX_OVERVIEW),
-            poster: self
-                .poster_path
-                .and_then(|path| path.strip_prefix('/').map(str::to_owned))
-                .filter(|file| is_poster(file)),
+            poster: image(self.poster_path),
             anime: self.original_language.as_deref() == Some("ja")
                 && self.genre_ids.is_some_and(|ids| ids.contains(&ANIMATION)),
+        })
+    }
+}
+
+/// A film or a show with its credits and recommendations appended.
+#[derive(Deserialize)]
+struct Full {
+    id: u32,
+    title: Option<String>,
+    name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    overview: Option<String>,
+    tagline: Option<String>,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+    original_language: Option<String>,
+    genres: Option<Vec<Named>>,
+    vote_average: Option<f64>,
+    vote_count: Option<u32>,
+    runtime: Option<u32>,
+    created_by: Option<Vec<Named>>,
+    credits: Option<Credits>,
+    aggregate_credits: Option<Credits>,
+    recommendations: Option<Found>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    id: Option<u32>,
+    name: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Credits {
+    #[serde(default)]
+    cast: Vec<Credit>,
+    #[serde(default)]
+    crew: Vec<Credit>,
+}
+
+#[derive(Deserialize)]
+struct Credit {
+    name: Option<String>,
+    character: Option<String>,
+    roles: Option<Vec<Role>>,
+    job: Option<String>,
+    profile_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Role {
+    character: Option<String>,
+}
+
+impl Full {
+    fn details(self, kind: Kind) -> Option<Details> {
+        let genres = self.genres.unwrap_or_default();
+        let listed = Listed {
+            id: self.id,
+            media_type: None,
+            title: self.title,
+            name: self.name,
+            release_date: self.release_date,
+            first_air_date: self.first_air_date,
+            overview: self.overview,
+            poster_path: self.poster_path,
+            original_language: self.original_language,
+            genre_ids: Some(genres.iter().filter_map(|genre| genre.id).collect()),
+            adult: None,
+        };
+        let credits = self.credits.or(self.aggregate_credits).unwrap_or_default();
+        let names = |named: Vec<Named>, most: usize| -> Vec<String> {
+            named
+                .into_iter()
+                .map(|named| clean(named.name, MAX_NAME))
+                .filter(|name| !name.is_empty())
+                .take(most)
+                .collect()
+        };
+        let makers = match kind {
+            Kind::Show => self.created_by.unwrap_or_default(),
+            Kind::Movie => credits
+                .crew
+                .into_iter()
+                .filter(|credit| credit.job.as_deref() == Some("Director"))
+                .map(|credit| Named {
+                    id: None,
+                    name: credit.name,
+                })
+                .collect(),
+        };
+        let votes = self.vote_count.unwrap_or(0);
+        Some(Details {
+            title: listed.title(Some(kind))?,
+            tagline: clean(self.tagline, MAX_NAME),
+            score: self
+                .vote_average
+                .filter(|_| votes > 0)
+                // In range after the clamp.
+                .map(|average| (average * 10.0).round().clamp(0.0, 100.0) as u8),
+            votes,
+            runtime: self.runtime.filter(|minutes| *minutes > 0),
+            genres: names(genres, MAX_GENRES),
+            makers: names(makers, MAX_MAKERS),
+            backdrop: image(self.backdrop_path),
+            cast: credits
+                .cast
+                .into_iter()
+                .filter_map(|credit| {
+                    let name = clean(credit.name, MAX_NAME);
+                    let role = credit.character.or_else(|| {
+                        credit
+                            .roles
+                            .and_then(|roles| roles.into_iter().find_map(|role| role.character))
+                    });
+                    (!name.is_empty()).then(|| Person {
+                        name,
+                        role: clean(role, MAX_NAME),
+                        photo: image(credit.profile_path),
+                    })
+                })
+                .take(MAX_CAST)
+                .collect(),
+            similar: self
+                .recommendations
+                .map(|found| found.results)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|listed| listed.title(Some(kind)))
+                .take(MAX_SIMILAR)
+                .collect(),
         })
     }
 }

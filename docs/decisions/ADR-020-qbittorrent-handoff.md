@@ -6,7 +6,7 @@ and confirm. Design criteria set by GPT.
 ## Decision
 
 The administrator connects their own qBittorrent (address, user name, password and optionally
-an existing category), saved in `qbittorrent.json`, readable by its owner only, after a sign-in
+an existing category each for films, shows and anime; the title chosen decides which, and without one the release's Newznab categories do), saved in `qbittorrent.json`, readable by its owner only, after a sign-in
 and a Web API version check. The session cookie is used for one action and not kept.
 
 A search keeps each torrent's link on the server under a random id, usable only by the same

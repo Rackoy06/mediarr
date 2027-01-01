@@ -17,11 +17,12 @@ use zeroize::Zeroizing;
 use super::ErrorEnvelope;
 use super::{
     ErrorCode, no_store,
-    sign_in::{error, read, session},
+    sign_in::{INVALID_REQUEST, error, read, session},
 };
 use crate::{
     downloads::{Downloads, Error, Outcome},
-    outbound, qbittorrent,
+    outbound,
+    qbittorrent::{self, Categories, Sort},
     signin::SignIn,
     torrent,
 };
@@ -29,12 +30,17 @@ use crate::{
 pub(super) fn routes(downloads: Arc<Downloads>) -> Router<Arc<SignIn>> {
     let shared = || Arc::clone(&downloads);
     let (seen, saved, removed, grabbed) = (shared(), shared(), shared(), shared());
+    let sorted = shared();
     Router::new()
         .route(
             "/api/v1/downloader",
             get(move |state, headers| connection(state, headers, Arc::clone(&seen)))
                 .post(move |state, request| connect(state, request, Arc::clone(&saved)))
                 .delete(move |state, headers| forget(state, headers, Arc::clone(&removed))),
+        )
+        .route(
+            "/api/v1/downloader/categories",
+            post(move |state, request| recategorise(state, request, Arc::clone(&sorted))),
         )
         .route(
             "/api/v1/downloads",
@@ -48,8 +54,10 @@ struct Downloader {
     /// Where qBittorrent is, or nothing before it is connected.
     #[cfg_attr(test, schema(required = true))]
     url: Option<String>,
-    /// Empty for qBittorrent's own default.
-    category: String,
+    /// Empty for qBittorrent's own default, as are the other two.
+    films: String,
+    shows: String,
+    anime: String,
 }
 
 #[cfg_attr(test, derive(utoipa::ToSchema))]
@@ -60,8 +68,19 @@ struct ConnectDownloader {
     url: String,
     username: String,
     password: String,
-    /// A category that already exists in qBittorrent, or empty.
-    category: String,
+    /// A category that already exists in qBittorrent, or empty, as are the other two.
+    films: String,
+    shows: String,
+    anime: String,
+}
+
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recategorise {
+    films: String,
+    shows: String,
+    anime: String,
 }
 
 #[cfg_attr(test, derive(utoipa::ToSchema))]
@@ -70,6 +89,10 @@ struct ConnectDownloader {
 struct Grab {
     /// As a search gave it.
     id: String,
+    /// `movie`, `show` or `anime`, where the reader chose a title. Otherwise the release's
+    /// own categories decide.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[cfg_attr(test, derive(utoipa::ToSchema))]
@@ -144,7 +167,7 @@ fn failed(problem: Error) -> Response {
         Error::Client(Client::NoCategory) => (
             StatusCode::BAD_REQUEST,
             ErrorCode::DownloaderCategory,
-            "qBittorrent has no category of that name. Make it there first, or leave this empty.",
+            "qBittorrent has no category of that name. Make it there first, or leave it empty.",
         ),
         Error::Client(Client::Outbound(Out::Resolve | Out::Connect | Out::Tls)) => (
             bad,
@@ -162,11 +185,15 @@ fn failed(problem: Error) -> Response {
 
 fn connected(downloads: &Downloads) -> Response {
     let current = downloads.client.current();
+    let url = current.as_ref().map(|found| found.url.clone());
+    let categories = current
+        .map(|found| found.categories.clone())
+        .unwrap_or_default();
     let downloader = Downloader {
-        url: current.as_ref().map(|found| found.url.clone()),
-        category: current
-            .map(|found| found.category.clone())
-            .unwrap_or_default(),
+        url,
+        films: categories.films,
+        shows: categories.shows,
+        anime: categories.anime,
     };
     (no_store(), Json(downloader)).into_response()
 }
@@ -229,11 +256,63 @@ pub(super) async fn connect(
     if let Err(error) = session(&state, &parts.headers) {
         return error.into_response();
     }
+    let categories = Categories {
+        films: entered.films,
+        shows: entered.shows,
+        anime: entered.anime,
+    };
     let saved = downloads
         .client
-        .connect(&entered.url, &entered.username, password, &entered.category)
+        .connect(&entered.url, &entered.username, password, &categories)
         .await;
     match saved {
+        Ok(()) => connected(&downloads),
+        Err(problem) => failed(Error::Client(problem)),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    post, path = "/api/v1/downloader/categories",
+    description = "Changes the categories of the saved connection.",
+    security(("session" = [])),
+    params(
+        ("Origin" = String, Header, description = "Mediarr's own origin"),
+        ("X-Mediarr-Request" = String, Header, description = "1")
+    ),
+    request_body = Recategorise,
+    responses(
+        (status = 200, description = "Saved", body = Downloader),
+        (status = 400, description = "Error: invalid_request, downloader_category", body = ErrorEnvelope),
+        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
+        (status = 408, description = "Error: request_timeout", body = ErrorEnvelope),
+        (status = 409, description = "Error: downloader_not_set, search_busy", body = ErrorEnvelope),
+        (status = 502, description = "Error: downloader_unreachable, downloader_refused, downloader_failed", body = ErrorEnvelope),
+        (status = 503, description = "Error: downloader_not_stored", body = ErrorEnvelope),
+    ),
+))]
+pub(super) async fn recategorise(
+    State(state): State<Arc<SignIn>>,
+    request: Request,
+    downloads: Arc<Downloads>,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    if let Err(error) = session(&state, &parts.headers) {
+        return error.into_response();
+    }
+    let entered: Recategorise = match read(body).await {
+        Ok(entered) => entered,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = session(&state, &parts.headers) {
+        return error.into_response();
+    }
+    let categories = Categories {
+        films: entered.films,
+        shows: entered.shows,
+        anime: entered.anime,
+    };
+    match downloads.client.recategorise(&categories).await {
         Ok(()) => connected(&downloads),
         Err(problem) => failed(Error::Client(problem)),
     }
@@ -305,7 +384,14 @@ pub(super) async fn grab(
         Ok(token) => token,
         Err(error) => return error.into_response(),
     };
-    match downloads.grab(token, &chosen.id).await {
+    let sort = match chosen.kind.as_deref() {
+        None => None,
+        Some("movie") => Some(Sort::Film),
+        Some("show") => Some(Sort::Show),
+        Some("anime") => Some(Sort::Anime),
+        Some(_) => return INVALID_REQUEST.into_response(),
+    };
+    match downloads.grab(token, &chosen.id, sort).await {
         Ok(outcome) => {
             let outcome = match outcome {
                 Outcome::Added => "added",

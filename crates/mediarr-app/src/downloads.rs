@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use crate::{
     prowlarr::{self, Link, Prowlarr},
-    qbittorrent::{self, Added, QBittorrent, Settings},
+    qbittorrent::{self, Added, QBittorrent, Settings, Sort},
     secretfile,
     signin::Token,
     torrent::{self, hex},
@@ -57,6 +57,8 @@ struct Offer {
     id: String,
     session: Token,
     link: Link,
+    /// What its indexer categories say it is.
+    sort: Option<Sort>,
     /// The download client as it was when this was offered.
     client: Arc<Settings>,
     until: Instant,
@@ -99,7 +101,7 @@ impl Downloads {
     }
 
     /// An id for a release that can be downloaded, where a download client is set up.
-    pub fn offer(&self, session: Token, link: Link) -> Option<String> {
+    pub fn offer(&self, session: Token, link: Link, sort: Option<Sort>) -> Option<String> {
         let client = self.client.current()?;
         let mut random = [0; 16];
         getrandom::fill(&mut random).ok()?;
@@ -116,13 +118,18 @@ impl Downloads {
             id: id.clone(),
             session,
             link,
+            sort,
             client,
             until: now + OFFERED_FOR,
         });
         Some(id)
     }
 
-    fn offered(&self, session: &Token, id: &str) -> Result<(Link, Arc<Settings>), Error> {
+    fn offered(
+        &self,
+        session: &Token,
+        id: &str,
+    ) -> Result<(Link, Option<Sort>, Arc<Settings>), Error> {
         // Looked at while the connection is held, so it stays the one offered.
         let current = self.client.current().ok_or(Error::Gone)?;
         let offers = self.offers();
@@ -135,25 +142,39 @@ impl Downloads {
                     && Arc::ptr_eq(&offer.client, &current)
             })
             .ok_or(Error::Gone)?;
-        Ok((offer.link.clone(), current))
+        Ok((offer.link.clone(), offer.sort, current))
     }
 
     /// Sends an offered release. It runs to its end even if the caller leaves, so that
     /// what became of it is written down. Only one runs at a time, and none waits: a
     /// second is told to try again. The qBittorrent connection cannot change meanwhile.
-    pub async fn grab(self: &Arc<Self>, session: Token, id: &str) -> Result<Outcome, Error> {
+    ///
+    /// `sort` is what the reader was looking at; without it the indexer's word is taken.
+    pub async fn grab(
+        self: &Arc<Self>,
+        session: Token,
+        id: &str,
+        sort: Option<Sort>,
+    ) -> Result<Outcome, Error> {
         let turn = self.client.hold().map_err(Error::Client)?;
-        let (link, client) = self.offered(&session, id)?;
+        let (link, offered, client) = self.offered(&session, id)?;
+        let sort = sort.or(offered);
         let downloads = Arc::clone(self);
         tokio::spawn(async move {
             let _turn = turn;
-            downloads.send(link, client).await
+            downloads.send(link, sort, client).await
         })
         .await
         .map_err(|_| Error::Unknown)?
     }
 
-    async fn send(&self, link: Link, client: Arc<Settings>) -> Result<Outcome, Error> {
+    async fn send(
+        &self,
+        link: Link,
+        sort: Option<Sort>,
+        client: Arc<Settings>,
+    ) -> Result<Outcome, Error> {
+        let category = client.categories.of(sort);
         let prepared = self.prowlarr.fetch(&link).await?;
         let session = self.client.session(&client).await.map_err(Error::Client)?;
         let there = || self.client.has(&client, &session, &prepared.hash);
@@ -171,12 +192,16 @@ impl Downloads {
             return Err(Error::Unknown);
         }
         self.client
-            .category(&client, &session)
+            .there(&client, &session, &[category])
             .await
             .map_err(Error::Client)?;
         // Nothing is sent that could not be written down.
         self.write(record(false)).await?;
-        let sent = match self.client.add(&client, &session, &prepared.payload).await {
+        let sent = match self
+            .client
+            .add(&client, &session, &prepared.payload, category)
+            .await
+        {
             Ok(sent) => sent,
             Err(problem) => {
                 // Nothing left Mediarr, so nothing is outstanding.

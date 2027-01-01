@@ -52,6 +52,7 @@ const MAX_KEY: usize = 256;
 const MAX_TOKEN: usize = 1024;
 /// A poster at the width asked for is far smaller.
 const MAX_IMAGE_BYTES: usize = 1024 * 1024;
+const MAX_BEARER_BYTES: usize = 8 * 1024 * 1024;
 /// A Prowlarr search lists every indexer's releases, each with long links.
 const MAX_PROWLARR_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_QUERY: usize = 256;
@@ -185,6 +186,8 @@ impl Endpoint {
             return Err(EndpointError::Key);
         }
         let mut endpoint = Self::public(url, Api::Bearer)?;
+        // A long-running show's whole cast runs to more than a feed does.
+        endpoint.limit = MAX_BEARER_BYTES;
         endpoint.key = Some(token);
         Ok(endpoint)
     }

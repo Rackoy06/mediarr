@@ -6,10 +6,18 @@ import { call, CHANGE } from "./session";
 /** Sending waits for Prowlarr and qBittorrent. */
 const PATIENCE_MS = 90_000;
 
-export interface Downloader {
-  url: string | null;
-  category: string;
+export interface Categories {
+  films: string;
+  shows: string;
+  anime: string;
 }
+
+export interface Downloader extends Categories {
+  url: string | null;
+}
+
+/** What is being sent, which decides its category. */
+export type Sort = "movie" | "show" | "anime";
 
 export type Reply<T> =
   | { kind: "ok"; value: T }
@@ -44,7 +52,7 @@ async function ask<T>(
 
 function downloaderOf(body: unknown): Downloader | null {
   const found = body as Partial<Downloader> | null;
-  return typeof found?.category === "string" &&
+  return typeof found?.films === "string" &&
     (found.url === null || typeof found.url === "string")
     ? (found as Downloader)
     : null;
@@ -67,11 +75,11 @@ export const connectDownloader = (
   url: string,
   username: string,
   password: string,
-  category: string,
+  categories: Categories,
 ) =>
   ask(
     "/api/v1/downloader",
-    post({ url, username, password, category }),
+    post({ url, username, password, ...categories }),
     downloaderOf,
   );
 
@@ -82,5 +90,8 @@ export const forgetDownloader = () =>
     downloaderOf,
   );
 
-export const download = (id: string) =>
-  ask("/api/v1/downloads", post({ id }), outcomeOf);
+export const saveCategories = (categories: Categories) =>
+  ask("/api/v1/downloader/categories", post({ ...categories }), downloaderOf);
+
+export const download = (id: string, kind?: Sort) =>
+  ask("/api/v1/downloads", post({ id, kind }), outcomeOf);

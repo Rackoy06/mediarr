@@ -2,6 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import { searchProwlarr, type Release } from "../api/prowlarr";
   import {
+    backdropUrl,
+    detailsOf,
     episodesOf,
     forgetToken,
     metadata,
@@ -10,6 +12,7 @@
     searchTitles,
     seasonsOf,
     trendingTitles,
+    type Details,
     type Episode,
     type Reply,
     type Season,
@@ -35,9 +38,15 @@
   let trending = $state<Title[] | null>(null);
   const listed = $derived(titles ?? trending);
   let chosen = $state<Title | null>(null);
+  /** More about the chosen title, once TMDB has said. */
+  let about = $state<Details | null>(null);
+  /** The titles passed through to reach the chosen one. */
+  let trail: Title[] = $state([]);
   let seasons = $state<Season[] | null>(null);
   let season = $state<number | null>(null);
   let episodes = $state<Episode[] | null>(null);
+  /** The window of releases for the chosen title. */
+  let finding = $state(false);
   /** What the indexers are asked for; the reader may change it. */
   let wanted = $state("");
   let releases = $state<Release[] | null>(null);
@@ -106,7 +115,8 @@
     busy = false;
     if (saved === null) return;
     configured = saved;
-    titles = trending = chosen = null;
+    titles = trending = chosen = about = null;
+    trail = [];
     status = "";
   }
 
@@ -124,7 +134,8 @@
     if (leaving || !text) return;
     abandon();
     const mine = (running = new AbortController());
-    titles = chosen = null;
+    titles = chosen = about = null;
+    trail = [];
     status = "Searching…";
     const reply = await searchTitles(text, mine.signal);
     if (running !== mine) return;
@@ -151,17 +162,63 @@
   async function choose(title: Title) {
     abandon();
     chosen = title;
-    seasons = season = episodes = releases = null;
+    about = seasons = season = episodes = releases = null;
+    finding = false;
     wanted = title.kind === "movie" ? named(title) : title.title;
+    await Promise.all([describe(title), listSeasons(title)]);
+  }
+
+  /** The state holds its own copy, so a title is told apart by what it is. */
+  const still = (title: Title) =>
+    chosen?.kind === title.kind && chosen.id === title.id;
+
+  async function describe(title: Title) {
+    const found = value(await detailsOf(title.kind, title.id));
+    if (still(title)) about = found;
+  }
+
+  async function listSeasons(title: Title) {
     if (title.kind !== "show") return;
     const found = value(await seasonsOf(title.id));
-    if (chosen === title) seasons = found;
+    if (still(title)) seasons = found;
+  }
+
+  /** From a recommendation, remembering the way back. */
+  function follow(title: Title) {
+    if (chosen) trail.push(chosen);
+    window.scrollTo?.({ top: 0 });
+    void choose(title);
   }
 
   function back() {
+    const before = trail.pop();
+    if (before) {
+      void choose(before);
+      return;
+    }
     abandon();
-    chosen = null;
+    chosen = about = null;
+    finding = false;
   }
+
+  /** Shown over the page; where the browser has no such thing, as a plain panel. */
+  function modal(node: HTMLDialogElement) {
+    if (node.showModal) node.showModal();
+    else node.open = true;
+  }
+
+  function close() {
+    running?.abort();
+    running = null;
+    finding = false;
+    releases = null;
+    problem = status = "";
+  }
+
+  const length = (minutes: number) =>
+    minutes < 60
+      ? `${minutes}m`
+      : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 
   const two = (number: number) => String(number).padStart(2, "0");
 
@@ -171,13 +228,13 @@
     abandon();
     season = number;
     episodes = releases = null;
-    wanted = `${title.title} S${two(number)}`;
     const found = value(await episodesOf(title.id, number));
-    if (chosen === title && season === number) episodes = found;
+    if (still(title) && season === number) episodes = found;
   }
 
   async function find(text: string) {
     wanted = text;
+    finding = true;
     if (leaving || !text.trim()) return;
     abandon();
     const mine = (running = new AbortController());
@@ -237,25 +294,87 @@
     </form>
   {/if}
 
-  <p role="status">{status}</p>
-  <div role="alert">
-    {#if problem}
-      <p class="problem">{problem}</p>
-    {/if}
-  </div>
+  {#snippet news()}
+    <p role="status">{status}</p>
+    <div role="alert">
+      {#if problem}
+        <p class="problem">{problem}</p>
+      {/if}
+    </div>
+  {/snippet}
+
+  {#if !finding}
+    {@render news()}
+  {/if}
+
+  {#snippet tile(title: Title, pick: (title: Title) => void)}
+    <li>
+      <button type="button" onclick={() => pick(title)}>
+        {#if title.poster && shown(title.poster)}
+          <img
+            src={posterUrl(title.poster)}
+            alt=""
+            loading="lazy"
+            onerror={() => missing.push(title.poster ?? "")}
+          />
+        {:else}
+          <span class="blank" aria-hidden="true">No poster</span>
+        {/if}
+        <span class="name">{title.title}</span>
+        <span class="details">{label(title)}</span>
+      </button>
+    </li>
+  {/snippet}
 
   {#if chosen}
     <button type="button" class="secondary" onclick={back}>
-      Back to results
+      {trail.length ? "Back" : "Back to results"}
     </button>
     <article>
-      {#if chosen.poster && shown(chosen.poster)}
-        <img src={posterUrl(chosen.poster)} alt="" />
+      {#if about?.backdrop && shown(about.backdrop)}
+        <img
+          class="backdrop"
+          src={backdropUrl(about.backdrop)}
+          alt=""
+          onerror={() => missing.push(about?.backdrop ?? "")}
+        />
       {/if}
-      <div>
-        <h4>{chosen.title}</h4>
-        <p>{label(chosen)}</p>
-        <p class="overview">{chosen.overview}</p>
+      <div class="about">
+        {#if chosen.poster && shown(chosen.poster)}
+          <img class="cover" src={posterUrl(chosen.poster)} alt="" />
+        {/if}
+        <div>
+          <h4>{chosen.title}</h4>
+          <p>
+            {label(chosen)}{about?.runtime ? ` · ${length(about.runtime)}` : ""}
+          </p>
+          {#if about}
+            {#if about.score !== null}
+              <p class="score">
+                <strong>★ {(about.score / 10).toFixed(1)}</strong> / 10 from
+                {about.votes.toLocaleString("en-GB")}
+                {about.votes === 1 ? "vote" : "votes"} on TMDB
+              </p>
+            {/if}
+            {#if about.genres.length}
+              <ul class="genres" aria-label="Genres">
+                {#each about.genres as genre (genre)}
+                  <li>{genre}</li>
+                {/each}
+              </ul>
+            {/if}
+            {#if about.tagline}
+              <p class="tagline">{about.tagline}</p>
+            {/if}
+          {/if}
+          <p class="overview">{about?.title.overview || chosen.overview}</p>
+          {#if about?.makers.length}
+            <p class="makers">
+              {chosen.kind === "movie" ? "Directed by" : "Created by"}
+              <strong>{about.makers.join(", ")}</strong>
+            </p>
+          {/if}
+        </div>
       </div>
     </article>
 
@@ -272,6 +391,12 @@
           </button>
         {/each}
       </div>
+    {/if}
+
+    {#if chosen.kind === "movie"}
+      <button type="button" onclick={() => void find(wanted)}>
+        Find releases
+      </button>
     {/if}
 
     {#if season !== null}
@@ -309,51 +434,87 @@
       </ul>
     {/if}
 
-    <form
-      onsubmit={(event) => {
-        event.preventDefault();
-        void find(wanted);
-      }}
-    >
-      <label for="wanted">Search your indexers for</label>
-      <input
-        id="wanted"
-        type="search"
-        maxlength="80"
-        autocomplete="off"
-        bind:value={wanted}
-      />
-      <button type="submit" aria-disabled={leaving}>Find releases</button>
-    </form>
-    {#if chosen.anime}
-      <p>
-        Anime is often numbered differently. If nothing fits, try the name and
-        the episode number alone.
-      </p>
+    {#if chosen.kind === "show"}
+      <button type="button" class="secondary" onclick={() => void find(wanted)}>
+        Find releases
+      </button>
     {/if}
-    {#if releases}
-      <Releases {releases} {onsignedout} />
+
+    {#if finding}
+      <dialog {@attach modal} onclose={close} aria-labelledby="finding">
+        <header>
+          <h4 id="finding">Downloads for {chosen.title}</h4>
+          <button type="button" class="secondary" onclick={close}>Close</button>
+        </header>
+        <form
+          class="finder"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void find(wanted);
+          }}
+        >
+          <label class="hidden" for="wanted">Search your indexers for</label>
+          <input
+            id="wanted"
+            type="search"
+            maxlength="80"
+            autocomplete="off"
+            bind:value={wanted}
+          />
+          <button type="submit" aria-disabled={leaving}>Search again</button>
+        </form>
+        {#if chosen.anime}
+          <p>
+            Anime is often numbered differently. If nothing fits, try the name
+            and the episode number alone.
+          </p>
+        {/if}
+        {@render news()}
+        {#if releases}
+          <Releases
+            {releases}
+            kind={chosen.anime ? "anime" : chosen.kind}
+            {onsignedout}
+          />
+        {/if}
+      </dialog>
+    {/if}
+
+    {#if about?.cast.length}
+      <h4 class="shelf">Cast</h4>
+      <ul class="cast" aria-label="Cast">
+        {#each about.cast as person, index (index)}
+          <li>
+            {#if person.photo && shown(person.photo)}
+              <img
+                src={posterUrl(person.photo)}
+                alt=""
+                loading="lazy"
+                onerror={() => missing.push(person.photo ?? "")}
+              />
+            {:else}
+              <span class="blank" aria-hidden="true">No photo</span>
+            {/if}
+            <span class="name">{person.name}</span>
+            <span class="details">{person.role}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if about?.similar.length}
+      <h4 class="shelf">You might also like</h4>
+      <ul class="posters" aria-label="Recommendations">
+        {#each about.similar as title (`${title.kind}-${title.id}`)}
+          {@render tile(title, follow)}
+        {/each}
+      </ul>
     {/if}
   {:else if listed}
     <h4 class="shelf">{titles ? "Results" : "Trending this week"}</h4>
     <ul class="posters" aria-label="Titles">
       {#each listed as title (`${title.kind}-${title.id}`)}
-        <li>
-          <button type="button" onclick={() => void choose(title)}>
-            {#if title.poster && shown(title.poster)}
-              <img
-                src={posterUrl(title.poster)}
-                alt=""
-                loading="lazy"
-                onerror={() => missing.push(title.poster ?? "")}
-              />
-            {:else}
-              <span class="blank" aria-hidden="true">No poster</span>
-            {/if}
-            <span class="name">{title.title}</span>
-            <span class="details">{label(title)}</span>
-          </button>
-        </li>
+        {@render tile(title, (found) => void choose(found))}
       {/each}
     </ul>
   {/if}
@@ -385,6 +546,41 @@
 
   .finder button {
     white-space: nowrap;
+  }
+
+  dialog {
+    width: min(70rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.25rem;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 65%);
+  }
+
+  dialog header {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    gap: 1rem;
+  }
+
+  dialog header h4 {
+    margin: 0 0 0.75rem;
+    font-size: 1.35rem;
+  }
+
+  dialog header button {
+    margin: 0;
+  }
+
+  dialog .finder {
+    max-width: none;
   }
 
   .hidden {
@@ -455,28 +651,105 @@
   }
 
   article {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
+    overflow: hidden;
     margin-top: 1rem;
-    padding: 1.25rem;
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--surface);
   }
 
-  article img {
-    width: 11rem;
-    height: fit-content;
-    border-radius: 6px;
+  .backdrop {
+    display: block;
+    width: 100%;
+    height: clamp(9rem, 28vw, 20rem);
+    object-fit: cover;
+    object-position: center 25%;
+    mask-image: linear-gradient(#000 55%, transparent);
   }
 
-  article div {
+  .about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    position: relative;
+    padding: 1.25rem;
+  }
+
+  .cover {
+    width: 11rem;
+    height: fit-content;
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+  }
+
+  .backdrop + .about {
+    margin-top: -4rem;
+  }
+
+  .about > div {
     flex: 1 1 14rem;
   }
 
   article h4 {
     margin: 0;
-    font-size: 1.75rem;
+    font-size: 1.9rem;
+    line-height: 1.2;
+  }
+
+  .score {
+    margin-top: 0.5rem;
+  }
+
+  .score strong {
+    color: var(--accent);
+    font-size: 1.35rem;
+  }
+
+  .genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.6rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .genres li {
+    padding: 0.1rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 0.85rem;
+  }
+
+  .tagline {
+    margin-top: 0.75rem;
+    font-style: italic;
+  }
+
+  .makers {
+    margin-top: 0.75rem;
+  }
+
+  .cast {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 7.5rem;
+    gap: 1rem;
+    margin: 0;
+    padding: 0 0 0.75rem;
+    overflow-x: auto;
+    list-style: none;
+  }
+
+  .cast img,
+  .cast .blank {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    border-radius: 6px;
+    object-fit: cover;
+  }
+
+  .cast img {
+    display: block;
   }
 
   .overview {

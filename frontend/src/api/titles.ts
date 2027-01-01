@@ -15,6 +15,27 @@ export interface Title {
   anime: boolean;
 }
 
+export interface Person {
+  name: string;
+  role: string;
+  photo: string | null;
+}
+
+export interface Details {
+  title: Title;
+  tagline: string;
+  /** TMDB users' average out of 100. */
+  score: number | null;
+  votes: number;
+  /** Minutes, for a film. */
+  runtime: number | null;
+  genres: string[];
+  makers: string[];
+  backdrop: string | null;
+  cast: Person[];
+  similar: Title[];
+}
+
 export interface Season {
   number: number;
   name: string;
@@ -90,6 +111,16 @@ export const searchTitles = (query: string, signal: AbortSignal) =>
 export const trendingTitles = () =>
   ask("/api/v1/titles/trending", {}, list<Title>("titles"));
 
+function details(body: unknown): Details | null {
+  const found = body as Partial<Details> | null;
+  return found?.title && Array.isArray(found.cast) && found.similar
+    ? (found as Details)
+    : null;
+}
+
+export const detailsOf = (kind: Title["kind"], id: number) =>
+  ask(`/api/v1/details/${kind}/${id}`, {}, details);
+
 export const seasonsOf = (show: number) =>
   ask(`/api/v1/titles/show/${show}`, {}, list<Season>("seasons"));
 
@@ -99,6 +130,9 @@ export const episodesOf = (show: number, season: number) =>
     {},
     list<Episode>("episodes"),
   );
+
+export const backdropUrl = (file: string) =>
+  `/api/v1/backdrops/${encodeURIComponent(file)}`;
 
 export const posterUrl = (file: string) =>
   `/api/v1/posters/${encodeURIComponent(file)}`;

@@ -197,7 +197,7 @@
   {/if}
 
   {#if connected && !editing}
-    <p>Connected to {connected}. Nothing is downloaded.</p>
+    <p>Connected to {connected}.</p>
     <div class="actions">
       <button
         type="button"

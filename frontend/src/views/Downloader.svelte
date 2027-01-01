@@ -4,6 +4,7 @@
     connectDownloader,
     downloader,
     forgetDownloader,
+    saveCategories,
     type Downloader,
     type Reply,
   } from "../api/downloads";
@@ -21,7 +22,12 @@
   let url = $state("");
   let username = $state("");
   let password = $state("");
-  let category = $state("");
+  const categories = $state({ films: "", shows: "", anime: "" });
+  const FIELDS = [
+    ["films", "Films category (optional)"],
+    ["shows", "TV category (optional)"],
+    ["anime", "Anime category (optional)"],
+  ] as const;
   let status = $state("");
   let problem = $state("");
   let busy = $state(false);
@@ -33,6 +39,9 @@
     if (gone || leaving) return false;
     if (reply.kind === "ok") {
       current = reply.value;
+      categories.films = current.films;
+      categories.shows = current.shows;
+      categories.anime = current.anime;
       return true;
     }
     if (reply.kind === "ended") {
@@ -55,11 +64,22 @@
     problem = "";
     status = "Asking qBittorrent…";
     const done = take(
-      await connectDownloader(url, username, password, category),
+      await connectDownloader(url, username, password, { ...categories }),
     );
     busy = false;
     status = done ? "qBittorrent is connected. Search again to download." : "";
     if (done) password = "";
+  }
+
+  async function recategorise(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || leaving) return;
+    busy = true;
+    problem = "";
+    status = "Asking qBittorrent…";
+    const done = take(await saveCategories({ ...categories }));
+    busy = false;
+    status = done ? "Categories saved. Search again to download." : "";
   }
 
   async function forget() {
@@ -71,6 +91,20 @@
     status = done ? "qBittorrent is disconnected." : "";
   }
 </script>
+
+{#snippet fields()}
+  {#each FIELDS as [key, label] (key)}
+    <label for={`qbit-${key}`}>{label}</label>
+    <input
+      id={`qbit-${key}`}
+      type="text"
+      autocomplete="off"
+      readonly={busy}
+      bind:value={categories[key]}
+    />
+  {/each}
+  <p>A category must already exist in qBittorrent.</p>
+{/snippet}
 
 <section aria-labelledby="downloader">
   <h3 id="downloader">qBittorrent</h3>
@@ -115,24 +149,19 @@
         readonly={busy}
         bind:value={password}
       />
-      <label for="qbit-category">Category (optional)</label>
-      <input
-        id="qbit-category"
-        type="text"
-        autocomplete="off"
-        readonly={busy}
-        bind:value={category}
-      />
+      {@render fields()}
       <button type="submit" aria-disabled={busy || leaving}>
         Connect qBittorrent
       </button>
     </form>
   {:else if current}
-    <p>
-      Connected to {current.url}{current.category
-        ? `, category ${current.category}`
-        : ""}.
-    </p>
+    <p>Connected to {current.url}.</p>
+    <form method="post" onsubmit={(event) => void recategorise(event)}>
+      {@render fields()}
+      <button type="submit" aria-disabled={busy || leaving}>
+        Save categories
+      </button>
+    </form>
     <button type="button" class="secondary" onclick={() => void forget()}>
       Disconnect qBittorrent
     </button>

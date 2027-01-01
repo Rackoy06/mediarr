@@ -8,6 +8,8 @@
   --danger: #a3264f;
   --surface: #ffffff;
   --line: #e2dcee;
+  --good: #1d6b3a;
+  --fair: #8a5a00;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,6 +22,8 @@
     --danger: #ff9bae;
     --surface: #201a2b;
     --line: #352c45;
+    --good: #7fd99d;
+    --fair: #f0c068;
   }
 }
 

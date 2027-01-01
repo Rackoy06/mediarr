@@ -11,6 +11,7 @@ export interface Release {
   indexer: string;
   size: string | null;
   seeders: number | null;
+  leechers: number | null;
   age_days: number | null;
   /** To send it to qBittorrent; null where that cannot be done. */
   id: string | null;

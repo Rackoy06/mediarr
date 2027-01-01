@@ -104,6 +104,9 @@ struct Release {
     size: Option<String>,
     #[cfg_attr(test, schema(required = true))]
     seeders: Option<u32>,
+    /// Others still downloading it.
+    #[cfg_attr(test, schema(required = true))]
+    leechers: Option<u32>,
     #[cfg_attr(test, schema(required = true))]
     age_days: Option<u32>,
     /// To send it to the download client. Null where that cannot be done.
@@ -328,8 +331,11 @@ pub(super) async fn search(
                     indexer: release.indexer,
                     size: release.size.map(|size| size.to_string()),
                     seeders: release.seeders,
+                    leechers: release.leechers,
                     age_days: release.age_days,
-                    id: release.link.and_then(|link| downloads.offer(token, link)),
+                    id: release
+                        .link
+                        .and_then(|link| downloads.offer(token, link, release.sort)),
                 })
                 .collect();
             (no_store(), Json(Results { releases })).into_response()
