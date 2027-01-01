@@ -1170,3 +1170,21 @@ fn repair_never_follows_or_changes_a_linked_file() {
         }
     }
 }
+
+#[test]
+fn an_installation_from_before_the_library_is_backed_up_and_keeps_its_account() {
+    let directory = tempfile::tempdir().unwrap();
+    init_with(directory.path(), &MIGRATIONS[..2]).unwrap();
+    let mut before = open_with(directory.path(), &MIGRATIONS[..2]).unwrap();
+    before.create_first_account("sam", "made-up-hash").unwrap();
+    drop(before);
+    let after = open_with(directory.path(), MIGRATIONS).unwrap();
+    assert_eq!(after.schema_version, 3);
+    assert!(after.has_account().unwrap());
+    assert!(after.library_titles().unwrap().is_empty());
+    let backup = after.upgrade_backup.clone().unwrap();
+    drop(after);
+    // The copy is the database as it was.
+    let saved = directory.path().join(BACKUP_DIR).join(backup);
+    assert_eq!(inspect(&saved, &MIGRATIONS[..2]).unwrap(), 2);
+}

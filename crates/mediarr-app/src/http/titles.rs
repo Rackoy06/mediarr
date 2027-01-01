@@ -175,7 +175,7 @@ struct Person {
     photo: Option<String>,
 }
 
-fn failed(problem: Error) -> Response {
+pub(super) fn failed(problem: Error) -> Response {
     use outbound::Error as Out;
     let bad = StatusCode::BAD_GATEWAY;
     let (status, code, message) = match problem {

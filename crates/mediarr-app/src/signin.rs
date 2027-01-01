@@ -353,6 +353,8 @@ struct First {
 
 pub struct SignIn {
     directory: PathBuf,
+    /// The open database, for what is kept beside sign-in.
+    store: OnceLock<Arc<Mutex<Store>>>,
     account: OnceLock<Account>,
     first: Option<First>,
     /// Checked when there is no matching account, so that both take the same work.
@@ -478,6 +480,7 @@ impl SignIn {
         }
         Ok(Self {
             directory: directory.to_owned(),
+            store: OnceLock::new(),
             account: account.map_or_else(OnceLock::new, OnceLock::from),
             first,
             dummy,
@@ -491,6 +494,15 @@ impl SignIn {
             }),
             verifier: Arc::new(Semaphore::new(1)),
         })
+    }
+
+    /// Hands over the open database. Without it there is no library.
+    pub fn attach(&self, store: Arc<Mutex<Store>>) {
+        let _ = self.store.set(store);
+    }
+
+    pub fn store(&self) -> Option<Arc<Mutex<Store>>> {
+        self.store.get().cloned()
     }
 
     /// The configuration directory.

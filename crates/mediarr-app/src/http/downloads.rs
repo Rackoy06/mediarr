@@ -15,19 +15,22 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 use super::ErrorEnvelope;
+use super::library::Shelves;
 use super::{
     ErrorCode, no_store,
     sign_in::{INVALID_REQUEST, error, read, session},
 };
 use crate::{
     downloads::{Downloads, Error, Outcome},
+    library::Target,
     outbound,
     qbittorrent::{self, Categories, Sort},
     signin::SignIn,
+    tmdb::Kind,
     torrent,
 };
 
-pub(super) fn routes(downloads: Arc<Downloads>) -> Router<Arc<SignIn>> {
+pub(super) fn routes(downloads: Arc<Downloads>, shelves: Option<Shelves>) -> Router<Arc<SignIn>> {
     let shared = || Arc::clone(&downloads);
     let (seen, saved, removed, grabbed) = (shared(), shared(), shared(), shared());
     let sorted = shared();
@@ -44,7 +47,7 @@ pub(super) fn routes(downloads: Arc<Downloads>) -> Router<Arc<SignIn>> {
         )
         .route(
             "/api/v1/downloads",
-            post(move |state, request| grab(state, request, Arc::clone(&grabbed))),
+            post(move |state, request| grab(state, request, Arc::clone(&grabbed), shelves.clone())),
         )
 }
 
@@ -93,6 +96,23 @@ struct Grab {
     /// own categories decide.
     #[serde(default)]
     kind: Option<String>,
+    /// The title and part of it being downloaded, to be noted in the library.
+    #[serde(default)]
+    target: Option<Wanted>,
+}
+
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    /// `movie` or `show`.
+    kind: String,
+    id: u32,
+    /// For a show; no episode means the whole season.
+    #[serde(default)]
+    season: Option<u32>,
+    #[serde(default)]
+    episode: Option<u32>,
 }
 
 #[cfg_attr(test, derive(utoipa::ToSchema))]
@@ -371,6 +391,7 @@ pub(super) async fn grab(
     State(state): State<Arc<SignIn>>,
     request: Request,
     downloads: Arc<Downloads>,
+    shelves: Option<Shelves>,
 ) -> Response {
     let (parts, body) = request.into_parts();
     if let Err(error) = session(&state, &parts.headers) {
@@ -391,7 +412,40 @@ pub(super) async fn grab(
         Some("anime") => Some(Sort::Anime),
         Some(_) => return INVALID_REQUEST.into_response(),
     };
-    match downloads.grab(token, &chosen.id, sort).await {
+    let target = match &chosen.target {
+        None => None,
+        Some(wanted) => {
+            let kind = match wanted.kind.as_str() {
+                "movie" => Kind::Movie,
+                "show" => Kind::Show,
+                _ => return INVALID_REQUEST.into_response(),
+            };
+            let target = Target {
+                kind,
+                tmdb_id: wanted.id,
+                season: wanted.season,
+                episode: wanted.episode,
+            };
+            if !target.sound() {
+                return INVALID_REQUEST.into_response();
+            }
+            Some(target)
+        }
+    };
+    // Into the library first, so that what is sent has somewhere to be noted. A title that
+    // cannot be looked up is still downloaded, only not noted.
+    let mut noted = None;
+    if let (Some(shelves), Some(target)) = (&shelves, target) {
+        match shelves
+            .library
+            .ensure(&shelves.tmdb, target.kind, target.tmdb_id)
+            .await
+        {
+            Ok(()) => noted = Some(target),
+            Err(problem) => tracing::warn!(?problem, "the download is not noted in the library"),
+        }
+    }
+    match downloads.grab(token, &chosen.id, sort, noted).await {
         Ok(outcome) => {
             let outcome = match outcome {
                 Outcome::Added => "added",

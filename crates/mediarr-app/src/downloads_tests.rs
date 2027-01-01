@@ -121,7 +121,7 @@ async fn ready(qbit: impl FnOnce(&str) -> Vec<Reply>, noted: bool) -> Ready {
         replies.extend(qbit(url));
         replies
     });
-    let mut downloads = Downloads::new(directory.path(), Arc::clone(&prowlarr));
+    let mut downloads = Downloads::new(directory.path(), Arc::clone(&prowlarr), None);
     downloads.client.loopback = true;
     let downloads = Arc::new(downloads);
     downloads
@@ -162,10 +162,10 @@ async fn grab(qbit: Vec<Reply>) -> (Result<Outcome, Error>, Vec<String>, Vec<Rec
     let ready = ready(|_| qbit, false).await;
     // Another session may not use it.
     assert_eq!(
-        ready.downloads.grab([8; 32], &ready.id, None).await,
+        ready.downloads.grab([8; 32], &ready.id, None, None).await,
         Err(Error::Gone)
     );
-    let outcome = ready.downloads.grab(SESSION, &ready.id, None).await;
+    let outcome = ready.downloads.grab(SESSION, &ready.id, None, None).await;
     let records = ready.records();
     (outcome, ready.served.join().unwrap(), records)
 }
@@ -270,13 +270,13 @@ async fn one_never_seen_is_looked_for_and_not_sent_again() {
     let second = with_sign_in(vec![ok(r#"[{"hash":"x"}]"#)]);
     let ready = ready(|_| [first, second].concat(), true).await;
     assert_eq!(
-        ready.downloads.grab(SESSION, &ready.id, None).await,
+        ready.downloads.grab(SESSION, &ready.id, None, None).await,
         Err(Error::Unknown)
     );
     assert!(!ready.records()[0].added);
     // Once it is listed the note is settled.
     assert_eq!(
-        ready.downloads.grab(SESSION, &ready.id, None).await,
+        ready.downloads.grab(SESSION, &ready.id, None, None).await,
         Ok(Outcome::AlreadyThere)
     );
     assert!(ready.records()[0].added);
@@ -291,8 +291,8 @@ async fn two_clicks_at_once_send_it_once() {
     )
     .await;
     let (one, two) = tokio::join!(
-        ready.downloads.grab(SESSION, &ready.id, None),
-        ready.downloads.grab(SESSION, &ready.id, None)
+        ready.downloads.grab(SESSION, &ready.id, None, None),
+        ready.downloads.grab(SESSION, &ready.id, None, None)
     );
     let mut outcomes = [one, two];
     outcomes.sort_by_key(Result::is_err);
@@ -317,7 +317,7 @@ async fn two_clicks_at_once_send_it_once() {
 async fn an_unresolved_note_is_never_pushed_out() {
     let directory = tempfile::tempdir().unwrap();
     let prowlarr = Arc::new(crate::prowlarr::tests::under_test(directory.path()));
-    let downloads = Downloads::new(directory.path(), prowlarr);
+    let downloads = Downloads::new(directory.path(), prowlarr, None);
     let note = |number: usize, added| Record {
         client: "http://q".to_owned(),
         hash: format!("{number:040}"),

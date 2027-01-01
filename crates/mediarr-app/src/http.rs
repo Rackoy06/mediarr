@@ -82,6 +82,8 @@ enum ErrorCode {
     DownloaderUnreachable,
     DownloaderFailed,
     DownloaderNotStored,
+    LibraryFull,
+    LibraryNotStored,
     SearchBusy,
     SearchWaiting,
     SearchUnreachable,
@@ -132,6 +134,7 @@ impl IntoResponse for ApiError {
 }
 
 mod downloads;
+mod library;
 mod prowlarr;
 mod search;
 mod sign_in;

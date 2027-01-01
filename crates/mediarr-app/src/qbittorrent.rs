@@ -462,6 +462,33 @@ impl QBittorrent {
         Ok(!listed.is_empty())
     }
 
+    /// How far along those of these hashes are that qBittorrent lists, from 0 to 1.
+    pub async fn progress(
+        &self,
+        settings: &Settings,
+        session: &Zeroizing<String>,
+        hashes: &[&str],
+    ) -> Result<Vec<(String, f64)>, Error> {
+        #[derive(Deserialize)]
+        struct Listed {
+            hash: String,
+            progress: f64,
+        }
+        let mut found = Vec::new();
+        // Kept short enough for any request line.
+        for some in hashes.chunks(50) {
+            let target = format!("/api/v2/torrents/info?hashes={}", some.join("%7C"));
+            let listed = self.get(settings, session, target).await?;
+            let listed: Vec<Listed> = serde_json::from_slice(&listed).map_err(|_| Error::Failed)?;
+            found.extend(
+                listed
+                    .into_iter()
+                    .map(|one| (one.hash.to_ascii_lowercase(), one.progress)),
+            );
+        }
+        Ok(found)
+    }
+
     /// Sends it once. An error means nothing was sent; anything after is in [`Added`].
     pub async fn add(
         &self,

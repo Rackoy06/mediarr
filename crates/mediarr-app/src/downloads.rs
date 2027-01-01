@@ -16,11 +16,12 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use crate::{
+    library::{Library, Target},
     prowlarr::{self, Link, Prowlarr},
     qbittorrent::{self, Added, QBittorrent, Settings, Sort},
     secretfile,
     signin::Token,
-    torrent::{self, hex},
+    torrent::{self, Hash, hex},
 };
 
 pub const FILE: &str = "downloads.json";
@@ -82,15 +83,18 @@ impl Record {
 pub struct Downloads {
     directory: PathBuf,
     pub client: QBittorrent,
+    /// Where what a download is for is noted, where there is a database.
+    library: Option<Arc<Library>>,
     prowlarr: Arc<Prowlarr>,
     offers: Mutex<VecDeque<Offer>>,
 }
 
 impl Downloads {
-    pub fn new(directory: &Path, prowlarr: Arc<Prowlarr>) -> Self {
+    pub fn new(directory: &Path, prowlarr: Arc<Prowlarr>, library: Option<Arc<Library>>) -> Self {
         Self {
             directory: directory.to_owned(),
             client: QBittorrent::new(directory),
+            library,
             prowlarr,
             offers: Mutex::default(),
         }
@@ -155,6 +159,7 @@ impl Downloads {
         session: Token,
         id: &str,
         sort: Option<Sort>,
+        target: Option<Target>,
     ) -> Result<Outcome, Error> {
         let turn = self.client.hold().map_err(Error::Client)?;
         let (link, offered, client) = self.offered(&session, id)?;
@@ -162,16 +167,34 @@ impl Downloads {
         let downloads = Arc::clone(self);
         tokio::spawn(async move {
             let _turn = turn;
-            downloads.send(link, sort, client).await
+            downloads.send(link, sort, target, client).await
         })
         .await
         .map_err(|_| Error::Unknown)?
+    }
+
+    /// Notes in the library which torrent is for what, or that none is after all.
+    async fn note(&self, target: Option<Target>, grab: Option<(&Hash, &str)>) -> Result<(), Error> {
+        let (Some(library), Some(target)) = (&self.library, target) else {
+            return Ok(());
+        };
+        let grab = grab.map(|(hash, client)| (hex(hash), client.to_owned()));
+        library
+            .with(move |store| {
+                let grab = grab
+                    .as_ref()
+                    .map(|(hash, client)| (hash.as_str(), client.as_str()));
+                store.set_grab(target.key(), grab)
+            })
+            .await
+            .ok_or(Error::NotStored)
     }
 
     async fn send(
         &self,
         link: Link,
         sort: Option<Sort>,
+        target: Option<Target>,
         client: Arc<Settings>,
     ) -> Result<Outcome, Error> {
         let category = client.categories.of(sort);
@@ -185,10 +208,14 @@ impl Downloads {
         };
         if there().await.map_err(Error::Client)? {
             self.write(record(true)).await?;
+            self.note(target, Some((&prepared.hash, &client.url)))
+                .await?;
             return Ok(Outcome::AlreadyThere);
         }
         // Sent before and never seen: it may yet appear, so it is not sent again.
         if self.unresolved(record(false)).await? {
+            self.note(target, Some((&prepared.hash, &client.url)))
+                .await?;
             return Err(Error::Unknown);
         }
         self.client
@@ -197,6 +224,10 @@ impl Downloads {
             .map_err(Error::Client)?;
         // Nothing is sent that could not be written down.
         self.write(record(false)).await?;
+        if let Err(problem) = self.note(target, Some((&prepared.hash, &client.url))).await {
+            self.drop_note(record(false)).await?;
+            return Err(problem);
+        }
         let sent = match self
             .client
             .add(&client, &session, &prepared.payload, category)
@@ -206,6 +237,7 @@ impl Downloads {
             Err(problem) => {
                 // Nothing left Mediarr, so nothing is outstanding.
                 self.drop_note(record(false)).await?;
+                self.note(target, None).await?;
                 return Err(Error::Client(problem));
             }
         };
@@ -228,6 +260,7 @@ impl Downloads {
             }
             (false, Added::No) => {
                 self.drop_note(record(false)).await?;
+                self.note(target, None).await?;
                 Err(Error::Rejected)
             }
             (false, _) => Err(Error::Unknown),

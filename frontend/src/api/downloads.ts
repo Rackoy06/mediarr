@@ -1,6 +1,7 @@
 // The qBittorrent connection and the sending of a chosen release to it. The password
 // is sent when it is saved, and is never kept, returned or logged here.
 
+import type { Target } from "./library";
 import { call, CHANGE } from "./session";
 
 /** Sending waits for Prowlarr and qBittorrent. */
@@ -93,5 +94,5 @@ export const forgetDownloader = () =>
 export const saveCategories = (categories: Categories) =>
   ask("/api/v1/downloader/categories", post({ ...categories }), downloaderOf);
 
-export const download = (id: string, kind?: Sort) =>
-  ask("/api/v1/downloads", post({ id, kind }), outcomeOf);
+export const download = (id: string, kind?: Sort, target?: Target) =>
+  ask("/api/v1/downloads", post({ id, kind, target }), outcomeOf);

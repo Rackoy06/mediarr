@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { searchProwlarr, type Release } from "../api/prowlarr";
   import {
     backdropUrl,
@@ -18,6 +18,15 @@
     type Season,
     type Title,
   } from "../api/titles";
+  import {
+    addTitle,
+    removeTitle,
+    setHave,
+    type Reply as Shelf,
+    type Target,
+  } from "../api/library";
+  import { entryFor, refresh, take, unitFor } from "../shelf.svelte";
+  import Badge from "./Badge.svelte";
   import tmdbLogo from "../assets/tmdb-logo.svg?no-inline";
   import Releases from "./Releases.svelte";
 
@@ -25,9 +34,11 @@
     /** Sign-out is under way, and decides what is shown next. */
     leaving: boolean;
     onsignedout: (notice: string) => void;
+    /** A title another page asked to have shown. */
+    asked?: Title | null;
   }
 
-  let { leaving, onsignedout }: Props = $props();
+  let { leaving, onsignedout, asked = null }: Props = $props();
 
   /** `undefined` until the server has said. */
   let configured = $state<boolean | undefined>(undefined);
@@ -45,6 +56,11 @@
   let seasons = $state<Season[] | null>(null);
   let season = $state<number | null>(null);
   let episodes = $state<Episode[] | null>(null);
+  /** What the window's releases are for. */
+  let target = $state<Target | undefined>(undefined);
+  /** What the library holds of the chosen title. */
+  const entry = $derived(chosen ? entryFor(chosen.kind, chosen.id) : undefined);
+
   /** The window of releases for the chosen title. */
   let finding = $state(false);
   /** What the indexers are asked for; the reader may change it. */
@@ -79,7 +95,29 @@
     return null;
   }
 
+  $effect(() => {
+    const title = asked;
+    if (title) untrack(() => follow(title, true));
+  });
+
+  /** A library that cannot be read only leaves the badges out. */
+  function shelved(reply: Shelf) {
+    if (gone || leaving) return;
+    if (reply.kind === "ended") {
+      onsignedout("Your session has ended. Sign in again.");
+    } else if (reply.kind === "problem") {
+      problem = reply.message;
+    }
+  }
+
+  async function keep(change: Promise<Shelf>) {
+    if (leaving) return;
+    problem = "";
+    shelved(take(await change));
+  }
+
   onMount(async () => {
+    void refresh();
     const said = value(await metadata());
     if (said !== null) configured = said;
     if (said) await browse();
@@ -183,9 +221,10 @@
     if (still(title)) seasons = found;
   }
 
-  /** From a recommendation, remembering the way back. */
-  function follow(title: Title) {
-    if (chosen) trail.push(chosen);
+  /** From a recommendation, remembering the way back; from elsewhere, afresh. */
+  function follow(title: Title, afresh = false) {
+    if (afresh) trail = [];
+    else if (chosen) trail.push(chosen);
     window.scrollTo?.({ top: 0 });
     void choose(title);
   }
@@ -232,7 +271,8 @@
     if (still(title) && season === number) episodes = found;
   }
 
-  async function find(text: string) {
+  async function find(text: string, wants?: Target) {
+    target = wants ?? target;
     wanted = text;
     finding = true;
     if (leaving || !text.trim()) return;
@@ -378,6 +418,43 @@
       </div>
     </article>
 
+    <div class="mine">
+      {#if entry}
+        <Badge state={entry.state} progress={entry.progress} />
+      {:else}
+        <button
+          type="button"
+          class="secondary"
+          onclick={() =>
+            void keep(addTitle(chosen?.kind ?? "movie", chosen?.id ?? 0))}
+        >
+          Add to library
+        </button>
+      {/if}
+      {#if chosen.kind === "movie"}
+        {const had = $derived(unitFor(entry, null, null)?.state === "have")}
+        <button
+          type="button"
+          class="secondary"
+          aria-pressed={had}
+          onclick={() =>
+            void keep(setHave({ kind: "movie", id: chosen?.id ?? 0 }, !had))}
+        >
+          {had ? "✓ I have this" : "I already have this"}
+        </button>
+      {/if}
+      {#if entry}
+        <button
+          type="button"
+          class="secondary"
+          onclick={() =>
+            void keep(removeTitle(chosen?.kind ?? "movie", chosen?.id ?? 0))}
+        >
+          Remove from library
+        </button>
+      {/if}
+    </div>
+
     {#if seasons}
       <div class="actions" role="group" aria-label="Seasons">
         {#each seasons as found (found.number)}
@@ -394,7 +471,11 @@
     {/if}
 
     {#if chosen.kind === "movie"}
-      <button type="button" onclick={() => void find(wanted)}>
+      <button
+        type="button"
+        onclick={() =>
+          void find(wanted, { kind: "movie", id: chosen?.id ?? 0 })}
+      >
         Find releases
       </button>
     {/if}
@@ -402,15 +483,36 @@
     {#if season !== null}
       <button
         type="button"
-        onclick={() => void find(`${chosen?.title} S${two(season ?? 0)}`)}
+        onclick={() =>
+          void find(`${chosen?.title} S${two(season ?? 0)}`, {
+            kind: "show",
+            id: chosen?.id ?? 0,
+            season: season ?? 0,
+          })}
       >
         Find whole season {season}
+      </button>
+      {const whole = $derived(unitFor(entry, season, null))}
+      <button
+        type="button"
+        class="secondary"
+        aria-pressed={whole?.state === "have"}
+        onclick={() =>
+          void keep(
+            setHave(
+              { kind: "show", id: chosen?.id ?? 0, season: season ?? 0 },
+              whole?.state !== "have",
+            ),
+          )}
+      >
+        {whole?.state === "have" ? "✓ I have" : "I already have"} season {season}
       </button>
     {/if}
 
     {#if episodes && season !== null}
       <ul class="episodes" aria-label="Episodes">
         {#each episodes as episode (episode.number)}
+          {const held = $derived(unitFor(entry, season, episode.number))}
           <li>
             <span>
               {episode.number}. {episode.name}
@@ -418,6 +520,29 @@
                 <small>{episode.aired}</small>
               {/if}
             </span>
+            {#if held && held.state !== "wanted"}
+              <Badge state={held.state} progress={held.progress} />
+            {/if}
+            <button
+              type="button"
+              class="secondary"
+              aria-pressed={held?.state === "have"}
+              aria-label={`I have episode ${episode.number}`}
+              onclick={() =>
+                void keep(
+                  setHave(
+                    {
+                      kind: "show",
+                      id: chosen?.id ?? 0,
+                      season: season ?? 0,
+                      episode: episode.number,
+                    },
+                    held?.state !== "have",
+                  ),
+                )}
+            >
+              {held?.state === "have" ? "✓" : "Have"}
+            </button>
             <button
               type="button"
               class="secondary"
@@ -425,6 +550,12 @@
               onclick={() =>
                 void find(
                   `${chosen?.title} S${two(season ?? 0)}E${two(episode.number)}`,
+                  {
+                    kind: "show",
+                    id: chosen?.id ?? 0,
+                    season: season ?? 0,
+                    episode: episode.number,
+                  },
                 )}
             >
               Find
@@ -435,7 +566,15 @@
     {/if}
 
     {#if chosen.kind === "show"}
-      <button type="button" class="secondary" onclick={() => void find(wanted)}>
+      <button
+        type="button"
+        class="secondary"
+        onclick={() => {
+          // Not for one season, so there is nothing to note it against.
+          target = undefined;
+          void find(wanted);
+        }}
+      >
         Find releases
       </button>
     {/if}
@@ -474,6 +613,8 @@
           <Releases
             {releases}
             kind={chosen.anime ? "anime" : chosen.kind}
+            {target}
+            onsent={() => void refresh().then(shelved)}
             {onsignedout}
           />
         {/if}
@@ -581,6 +722,26 @@
 
   dialog .finder {
     max-width: none;
+  }
+
+  .mine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+
+  .mine button {
+    margin: 0;
+  }
+
+  .episodes li > span {
+    flex: 1;
+  }
+
+  button[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--good);
   }
 
   .hidden {

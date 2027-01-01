@@ -358,6 +358,9 @@ fn run(new_volume: bool) -> ExitCode {
         Ok(sign_in) => sign_in,
         Err(error) => return fail(&error, 1),
     };
+    if let Some(sign_in) = &sign_in {
+        sign_in.attach(Arc::clone(&store));
+    }
     let sign_in = sign_in.zip(check.clone());
     // Nothing to search with unless both the test server and its module were asked for.
     let search = match fixture {

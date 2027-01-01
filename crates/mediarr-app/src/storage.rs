@@ -27,6 +27,9 @@ pub(crate) use check::check_live;
 pub use recovery::{Inspection, RECOVERY_DIR, inspect_offline, recover};
 
 pub const DATABASE_FILE: &str = "mediarr.db";
+mod library;
+pub use library::{TitleRow, UnitKey, UnitRow};
+
 pub const LOCK_FILE: &str = "mediarr.lock";
 pub const BACKUP_DIR: &str = "backups";
 const SCRATCH_PREFIX: &str = ".inspect-";
@@ -52,6 +55,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "users",
         sql: include_str!("../migrations/0002_users.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "library",
+        sql: include_str!("../migrations/0003_library.sql"),
     },
 ];
 

@@ -1,15 +1,19 @@
 <script lang="ts">
   import { download, type Sort } from "../api/downloads";
+  import type { Target } from "../api/library";
   import type { Release } from "../api/prowlarr";
 
   interface Props {
     releases: Release[];
     /** What the reader was looking at, which picks the category. */
     kind?: Sort;
+    /** What is being looked for, to be noted in the library. */
+    target?: Target | undefined;
+    onsent?: () => void;
     onsignedout: (notice: string) => void;
   }
 
-  let { releases, kind, onsignedout }: Props = $props();
+  let { releases, kind, target, onsent, onsignedout }: Props = $props();
 
   /** What became of each one sent, or being sent. */
   let said = $state<Record<string, string>>({});
@@ -17,12 +21,13 @@
   async function send(id: string | null) {
     if (id === null) return;
     said[id] = "Sending to qBittorrent…";
-    const reply = await download(id, kind);
+    const reply = await download(id, kind, target);
     if (reply.kind === "ok") {
       said[id] =
         reply.value === "added"
           ? "Added to qBittorrent."
           : "qBittorrent already has it.";
+      onsent?.();
     } else if (reply.kind === "ended") {
       onsignedout("Your session has ended. Sign in again.");
     } else {

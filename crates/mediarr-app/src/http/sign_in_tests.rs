@@ -36,7 +36,7 @@ struct Server {
     router: Router,
     sign_in: Arc<SignIn>,
     /// Holds the lock, as the server does.
-    _store: storage::Store,
+    _store: Arc<std::sync::Mutex<storage::Store>>,
 }
 
 /// A check that no test of these routes starts.
@@ -84,6 +84,9 @@ fn server_built(password: &str, port: Option<std::num::NonZeroU16>) -> Server {
     let test_search = port.map_or(TestSearch::Off, |port| {
         TestSearch::On(Arc::new(crate::outbound::Fixture::new(port)))
     });
+    // As the running program does, so that the library's routes are there.
+    let store = Arc::new(std::sync::Mutex::new(store));
+    state.attach(Arc::clone(&store));
     Server {
         router: crate::http::router_with_sign_in(
             state.clone(),
@@ -298,7 +301,12 @@ async fn forged_repeated_and_malformed_cookies_are_refused() {
 async fn a_restart_ends_every_session() {
     let server = server();
     let cookie = signed_in(&server).await;
-    let state = SignIn::new(&server._store, server.directory.path(), 8967).unwrap();
+    let state = SignIn::new(
+        &server._store.lock().unwrap(),
+        server.directory.path(),
+        8967,
+    )
+    .unwrap();
     let settings = settings::load(server.directory.path()).unwrap();
     let restarted = crate::http::router_with_sign_in(
         Arc::new(state),
@@ -760,7 +768,12 @@ async fn setup_needs_a_session_and_reports_the_settings_read_at_start() {
         assert_eq!(setup(&server.router, Some(&cookie)).await.body, reply.body);
     }
     private(&file, settings::EXAMPLE);
-    let state = SignIn::new(&server._store, server.directory.path(), 8967).unwrap();
+    let state = SignIn::new(
+        &server._store.lock().unwrap(),
+        server.directory.path(),
+        8967,
+    )
+    .unwrap();
     let loaded = settings::load(server.directory.path()).unwrap();
     let restarted = crate::http::router_with_sign_in(
         Arc::new(state),
@@ -783,7 +796,12 @@ async fn setup_needs_a_session_and_reports_the_settings_read_at_start() {
 #[tokio::test]
 async fn setup_shows_what_the_snapshot_enables_and_offers_no_change() {
     let server = server();
-    let state = SignIn::new(&server._store, server.directory.path(), 8967).unwrap();
+    let state = SignIn::new(
+        &server._store.lock().unwrap(),
+        server.directory.path(),
+        8967,
+    )
+    .unwrap();
     // No build can load this yet; the view must still report it faithfully.
     let loaded = Settings {
         source: settings::Source::File,
@@ -816,7 +834,14 @@ async fn setup_shows_what_the_snapshot_enables_and_offers_no_change() {
 #[tokio::test]
 async fn an_expired_session_does_not_reach_setup() {
     let server = server();
-    let state = Arc::new(SignIn::new(&server._store, server.directory.path(), 8967).unwrap());
+    let state = Arc::new(
+        SignIn::new(
+            &server._store.lock().unwrap(),
+            server.directory.path(),
+            8967,
+        )
+        .unwrap(),
+    );
     let loaded = settings::load(server.directory.path()).unwrap();
     let router = crate::http::router_with_sign_in(
         Arc::clone(&state),
@@ -844,14 +869,21 @@ async fn system(router: &Router, cookie: Option<&str>) -> Reply {
 #[tokio::test]
 async fn system_needs_a_live_session_and_reports_what_is_held_in_memory() {
     let server = server();
-    let state = Arc::new(SignIn::new(&server._store, server.directory.path(), 8967).unwrap());
+    let state = Arc::new(
+        SignIn::new(
+            &server._store.lock().unwrap(),
+            server.directory.path(),
+            8967,
+        )
+        .unwrap(),
+    );
     let loaded = settings::load(server.directory.path()).unwrap();
     let started = std::time::Instant::now()
         .checked_sub(std::time::Duration::from_millis(90_500))
         .unwrap();
     let facts = crate::http::Facts {
         started,
-        schema_version: server._store.schema_version,
+        schema_version: server._store.lock().unwrap().schema_version,
     };
     let router = crate::http::router_with_sign_in(
         Arc::clone(&state),
@@ -872,7 +904,7 @@ async fn system_needs_a_live_session_and_reports_what_is_held_in_memory() {
     let first: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(first.as_object().unwrap().len(), 3, "{first}");
     assert_eq!(first["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(first["schema_version"], 2);
+    assert_eq!(first["schema_version"], 3);
     // Seconds, not milliseconds.
     let uptime = first["uptime_seconds"].as_u64().unwrap();
     assert!((90..150).contains(&uptime), "{uptime}");
@@ -904,7 +936,12 @@ const CHECK: &str = "/api/v1/diagnostics/database-check";
 
 /// A server's routes with this check behind them, and a session.
 async fn checking(server: &Server, check: DatabaseCheck) -> (Router, String) {
-    let state = SignIn::new(&server._store, server.directory.path(), 8967).unwrap();
+    let state = SignIn::new(
+        &server._store.lock().unwrap(),
+        server.directory.path(),
+        8967,
+    )
+    .unwrap();
     let loaded = settings::load(server.directory.path()).unwrap();
     let router =
         crate::http::router_with_sign_in(Arc::new(state), &loaded, facts(), check, TestSearch::Off);
@@ -933,7 +970,7 @@ fn field(body: &str, name: &str) -> serde_json::Value {
 #[tokio::test]
 async fn the_real_check_runs_over_the_routes_and_changes_neither_database_nor_log() {
     let server = server();
-    let check = DatabaseCheck::new(&server._store);
+    let check = DatabaseCheck::new(&server._store.lock().unwrap());
     let (router, cookie) = checking(&server, check.clone()).await;
     let before = files(server.directory.path());
     // The shared-memory index is SQLite's own working file.

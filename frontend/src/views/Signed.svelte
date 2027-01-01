@@ -12,6 +12,9 @@
   import Setup from "./Setup.svelte";
   import System from "./System.svelte";
   import Titles from "./Titles.svelte";
+  import Library from "./Library.svelte";
+  import type { Title } from "../api/titles";
+  import { shelf } from "../shelf.svelte";
 
   interface Props {
     username: string;
@@ -34,7 +37,7 @@
   };
   let heading: HTMLHeadingElement;
 
-  const pages = ["Titles", "Releases", "System"] as const;
+  const pages = ["Titles", "Library", "Releases", "System"] as const;
   /** Every page stays loaded; only the chosen one is shown. */
   let page = $state<(typeof pages)[number]>("Titles");
 
@@ -73,6 +76,11 @@
       problem =
         "Sign-out did not reach Mediarr, so you may still be signed in. Try again.";
   }
+
+  /** A title opened from the library; a new object each time, so that it is taken. */
+  let asked = $state.raw<Title | null>(null);
+  // Nothing of an earlier sign-in is kept.
+  shelf.titles = null;
 
   onMount(() => {
     heading.focus();
@@ -122,7 +130,19 @@
     </div>
 
     <div hidden={page !== "Titles"}>
-      <Titles {leaving} {onsignedout} />
+      <Titles {leaving} {onsignedout} {asked} />
+    </div>
+
+    <div hidden={page !== "Library"}>
+      <Library
+        visible={page === "Library"}
+        {leaving}
+        {onsignedout}
+        onopen={(title) => {
+          asked = title;
+          page = "Titles";
+        }}
+      />
     </div>
 
     <div class="cards" hidden={page !== "Releases"}>
@@ -231,6 +251,9 @@
   .account button {
     width: 100%;
     margin-top: 0.5rem;
+    padding: 0 0.25rem;
+    font-size: 0.9rem;
+    white-space: nowrap;
   }
 
   .content {

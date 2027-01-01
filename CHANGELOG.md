@@ -12,6 +12,7 @@ Notable changes are recorded here. No version has been released, and the version
 - Releases open in a window over the page, with size, seeds, peers, age and picture quality, sortable.
 - A separate qBittorrent category for films, TV and anime. An earlier single category carries over to all three.
 - "Remember me" keeps a browser signed in across restarts and updates until you sign out; "Sign out everywhere" ends every sign-in.
+- A Library page: what is downloaded, downloading or still wanted, with "I already have this" for films, seasons and episodes ([ADR-021](docs/decisions/ADR-021-library.md)). Upgrading backs the database up first; older versions cannot open it afterwards.
 - A button to search for a whole season.
 - A new layout with a sidebar, and this week's trending titles before a search.
 - A Download button that sends a torrent to your qBittorrent ([ADR-020](docs/decisions/ADR-020-qbittorrent-handoff.md)). Usenet releases are not offered.

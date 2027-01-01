@@ -10,6 +10,7 @@ pub mod downloads;
 pub mod healthcheck;
 pub mod hosts;
 pub mod http;
+pub mod library;
 pub mod modules;
 pub mod outbound;
 pub mod prowlarr;

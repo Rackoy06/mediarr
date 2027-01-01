@@ -1071,7 +1071,13 @@ describe("titles", () => {
       request.mock.calls.find(
         ([path]) => String(path) === "/api/v1/downloads",
       )?.[1]?.body,
-    ).toBe(JSON.stringify({ id: "abc", kind: "anime" }));
+    ).toBe(
+      JSON.stringify({
+        id: "abc",
+        kind: "anime",
+        target: { kind: "show", id: 1, season: 1, episode: 2 },
+      }),
+    );
     const sent = request.mock.calls.find(
       ([path]) => String(path) === "/api/v1/search",
     )?.[1]?.body as string;
@@ -1122,6 +1128,47 @@ describe("titles", () => {
     await shows("First.");
     await fireEvent.click(button("Back to results"));
     await shows("Trending this week");
+  });
+
+  it("lists the library by how things stand, and opens a title", async () => {
+    const held = (name: string, id: number, state: string) => ({
+      ...title("movie", id),
+      title: name,
+      monitored: true,
+      state,
+      progress: state === "downloading" ? 40 : null,
+      units: [],
+    });
+    replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["GET /api/v1/titles/trending"] = [json(200, { titles: [] })];
+    replies["GET /api/v1/library"] = [
+      json(200, {
+        titles: [held("Got", 1, "downloaded"), held("Later", 2, "wanted")],
+      }),
+    ];
+    replies["POST /api/v1/library/movie/2/have"] = [
+      json(200, {
+        titles: [
+          {
+            ...held("Later", 2, "have"),
+            units: [
+              { season: null, episode: null, state: "have", progress: null },
+            ],
+          },
+        ],
+      }),
+    ];
+    render(App);
+    await visit("Library");
+    await shows("Later");
+    await fireEvent.click(button("Downloaded"));
+    expect(screen.queryByRole("button", { name: /Later/ })).toBeNull();
+    await fireEvent.click(button("Wanted"));
+    await fireEvent.click(button(/Later/));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "I already have this" }),
+    );
+    await screen.findByRole("button", { name: "✓ I have this" });
   });
 
   it("says to connect Prowlarr when releases cannot be asked for", async () => {
