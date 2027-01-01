@@ -8,6 +8,8 @@ const CHANGE = { "X-Mediarr-Request": "1" };
 export type Session =
   | { kind: "disabled" }
   | { kind: "signed-out" }
+  /** A home network server with no account yet. */
+  | { kind: "setup-required" }
   | { kind: "signed-in"; username: string }
   | { kind: "wrong-address" }
   | { kind: "unreachable" };
@@ -66,11 +68,25 @@ function text(value: unknown, key: string): string | null {
   return typeof found === "string" ? found : null;
 }
 
+function errorOf(body: unknown): unknown {
+  return typeof body === "object" && body !== null && "error" in body
+    ? body.error
+    : null;
+}
+
+async function errorCode(response: Response): Promise<string | null> {
+  return text(errorOf(await json(response)), "code");
+}
+
 export async function currentSession(): Promise<Session> {
   const response = await call("/api/v1/session");
   // Without the opt-in the route does not exist.
   if (response?.status === 404) return { kind: "disabled" };
-  if (response?.status === 401) return { kind: "signed-out" };
+  if (response?.status === 401) {
+    return (await errorCode(response)) === "setup_required"
+      ? { kind: "setup-required" }
+      : { kind: "signed-out" };
+  }
   if (response?.status === 403) return { kind: "wrong-address" };
   if (response?.status === 200) {
     const username = text(await json(response), "username");
@@ -114,6 +130,64 @@ export async function signIn(
         seconds: Number.isInteger(seconds) && seconds > 0 ? seconds : null,
       };
     }
+    case 503:
+      return { kind: "unavailable" };
+    default:
+      return { kind: "unreachable" };
+  }
+}
+
+export type CreateResult =
+  | { kind: "signed-in"; username: string }
+  /** The name or password breaks a rule, which the message states. */
+  | { kind: "refused"; message: string }
+  | { kind: "wrong-code" }
+  | { kind: "expired" }
+  | { kind: "exists" }
+  | { kind: "wait" }
+  | { kind: "unavailable" }
+  | { kind: "wrong-address" }
+  | { kind: "unreachable" };
+
+/** Makes the first account, and signs it in. */
+export async function createAccount(
+  code: string,
+  username: string,
+  password: string,
+): Promise<CreateResult> {
+  const response = await call("/api/v1/account", {
+    method: "POST",
+    headers: { ...CHANGE, "Content-Type": "application/json" },
+    body: JSON.stringify({ code, username, password }),
+  });
+  switch (response?.status) {
+    case 200: {
+      const name = text(await json(response), "username");
+      return name === null
+        ? { kind: "unreachable" }
+        : { kind: "signed-in", username: name };
+    }
+    case 400: {
+      const error = errorOf(await json(response));
+      const message = text(error, "message");
+      return {
+        kind: "refused",
+        message:
+          text(error, "code") === "account_refused" && message !== null
+            ? message
+            : "That is too long to be used.",
+      };
+    }
+    case 403: {
+      const found = await errorCode(response);
+      if (found === "wrong_setup_code") return { kind: "wrong-code" };
+      if (found === "setup_code_expired") return { kind: "expired" };
+      return { kind: "wrong-address" };
+    }
+    case 409:
+      return { kind: "exists" };
+    case 429:
+      return { kind: "wait" };
     case 503:
       return { kind: "unavailable" };
     default:

@@ -4,7 +4,7 @@ One application. All your media.
 
 Mediarr is planned as a free, self-hosted media manager: one Rust program with an embedded web interface and optional modules for movies, TV, music, books, indexers, subtitles, quality profiles and requests. Anime libraries managed by Shoko will be observed, never modified.
 
-**Mediarr is at a very early stage.** It currently serves a status page and a health check. It cannot manage media yet and has no release or published image. There is no sign-in by default; an [opt-in for development](#sign-in-for-development) works on this computer only.
+**Mediarr is at a very early stage.** It currently serves a status page and a health check. It cannot manage media yet and has no release or published image. Sign-in is off unless switched on: for [a home network](#docker) with one line in the compose file, or for [development](#sign-in-for-development) on this computer.
 
 ## Run it from source
 
@@ -102,6 +102,7 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
+      - MEDIARR_SIGNIN=lan
     volumes:
       - ./configs/mediarr:/config
     ports:
@@ -115,9 +116,14 @@ networks:
   arr:
 ```
 
-**What you get today is a status page only**, at `http://your-server:8967`. It has no
-sign-in, so anyone who can reach the port sees that Mediarr is running. Do not forward the
-port on your router. Sign-in does not work from another device yet.
+Open `http://your-server-ip:8967`, take the `Mediarr setup code` from the container's log and
+create the administrator account. There is nothing to manage yet once signed in.
+
+**Home network only.** This is plain HTTP, so passwords and sessions can be read by someone on
+the network. Do not forward the port on your router
+([ADR-017](docs/decisions/ADR-017-sign-in-on-a-home-network.md)). Leave out `MEDIARR_SIGNIN`
+for a status page only. `MEDIARR_ALLOWED_HOSTS` adds names, comma separated, that a browser
+may use besides IP addresses and `localhost`.
 
 - `PUID` and `PGID` are the user that owns the files; 65532 when unset, never 0. Existing
   files are never given a new owner ([changing them](docs/DATABASE.md#changing-puid-or-pgid)).
@@ -127,8 +133,8 @@ port on your router. Sign-in does not work from another device yet.
 - A folder with other files and no database is refused and left as it is. That includes a
   folder holding only `mediarr.lock`: a database may have been lost, or a first start
   interrupted. Check which before emptying it, or use a new folder.
-- To create the administrator account, stop the server first:
-  `docker compose run --rm mediarr admin create`.
+- A forgotten password is replaced with the server stopped:
+  `docker compose run --rm mediarr admin reset-password`.
 
 To build the image yourself: `docker build -t mediarr:local .`. The design is in
 [ADR-016](docs/decisions/ADR-016-first-start-on-a-new-volume.md); it was checked on Debian

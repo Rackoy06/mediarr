@@ -11,6 +11,9 @@
 
   let { notice, onsignedin, onwrongaddress }: Props = $props();
 
+  /** The development sign-in has this one name; any other is a home network. */
+  const development = location.hostname === "mediarr.localhost";
+
   let username = $state("");
   let password = $state("");
   let problem = $state("");
@@ -63,7 +66,14 @@
 </script>
 
 <h2 bind:this={heading} tabindex="-1">Sign in</h2>
-<p>For development on this computer only.</p>
+{#if development}
+  <p>For development on this computer only.</p>
+{:else}
+  <p>
+    Only for your home network: this page is not encrypted, so someone on the
+    same network could read your password.
+  </p>
+{/if}
 {#if notice}
   <p class="notice" role="status">{notice}</p>
 {/if}

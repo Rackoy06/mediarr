@@ -68,6 +68,7 @@ const checked = (
   });
 
 beforeEach(() => {
+  at("http://mediarr.localhost:8967/");
   replies = {
     "GET /api/v1/setup": [overview("defaults")],
     "GET /api/v1/system": [details(5)],
@@ -88,7 +89,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const page = () => document.body.textContent ?? "";
+/** Where the page was loaded from, which decides what it says. */
+const at = (url: string) =>
+  (
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL(url);
+const page = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 const shows = (text: string) => waitFor(() => expect(page()).toContain(text));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = (label: string) =>
@@ -806,5 +812,85 @@ describe("database check", () => {
     leave(new Response(null, { status: 503 }));
     await tick(1000);
     expect(page()).toContain("No problems found.");
+  });
+});
+
+describe("on a home network", () => {
+  const PASSWORD = "walnut-ferry-canary-4826";
+
+  beforeEach(() => at("http://192.168.1.10:8967/"));
+
+  async function setup(replies_: Reply[]) {
+    replies["GET /api/v1/session"] = [json(401, error("setup_required"))];
+    replies["POST /api/v1/account"] = replies_;
+    render(App);
+    await shows("Create your account");
+  }
+
+  async function fill(repeated = PASSWORD) {
+    for (const [label, value] of [
+      ["Setup code", "ABCD-EFGH-JKMN-PQRS"],
+      ["User name", "sam"],
+      ["Password", PASSWORD],
+      ["Password again", repeated],
+    ] as const)
+      await fireEvent.input(field(label), { target: { value } });
+    await fireEvent.submit(
+      field("Password").closest("form") as HTMLFormElement,
+    );
+  }
+
+  it("says that the sign-in page is not encrypted", async () => {
+    replies["GET /api/v1/session"] = [signedOut];
+    render(App);
+    await shows("this page is not encrypted");
+    expect(page()).not.toContain("For development");
+  });
+
+  it("makes the first account with the setup code and signs it in", async () => {
+    await setup([account]);
+    expect(page()).toContain("This page is not encrypted");
+    await fill();
+    await shows("Signed in as sam");
+    const sent = request.mock.calls.find(
+      ([path]) => String(path) === "/api/v1/account",
+    );
+    expect(JSON.parse(sent?.[1]?.body as string)).toEqual({
+      code: "ABCD-EFGH-JKMN-PQRS",
+      username: "sam",
+      password: PASSWORD,
+    });
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it("sends nothing when the passwords differ", async () => {
+    await setup([account]);
+    await fill("walnut-ferry-canary-4827");
+    await shows("The two passwords are not the same.");
+    expect(calls()).not.toContain("POST /api/v1/account");
+  });
+
+  it.each([
+    [json(403, error("wrong_setup_code")), "That is not the setup code."],
+    [json(403, error("setup_code_expired")), "Restart Mediarr"],
+    [json(429, error("too_many_attempts")), "Try again."],
+    [json(503, error("sign_in_unavailable")), "Check Mediarr’s log."],
+    [json(400, error("account_refused")), "<b>server</b>"],
+    [json(400, error("invalid_request")), "too long"],
+    [offline, "did not answer"],
+  ])("keeps the form and says why %#", async (reply, words) => {
+    await setup([reply]);
+    await fill();
+    await shows(words);
+    // The rule is shown as text, never as markup.
+    expect(document.querySelector("b")).toBeNull();
+    expect(field("Setup code").value).toBe("ABCD-EFGH-JKMN-PQRS");
+  });
+
+  it("goes to the sign-in form when there is already an account", async () => {
+    await setup([json(409, error("already_set_up"))]);
+    await fill();
+    await shows("There is already an account. Sign in with it.");
+    expect(field("Password").value).toBe("");
   });
 });

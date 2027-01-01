@@ -93,6 +93,62 @@ fn failures_bring_doubling_delays_and_then_a_stop() {
 }
 
 #[test]
+fn on_a_network_delays_are_short_and_never_end_in_a_stop() {
+    let mut throttle = Throttle {
+        policy: LAN,
+        ..Throttle::default()
+    };
+    let mut now = Instant::now();
+    for _ in 0..3 * MAX_FAILURES {
+        match throttle.admit(now) {
+            Ok(()) => {}
+            Err(Refusal::Delayed(wait)) => {
+                assert!(wait <= LAN_MAX_DELAY.as_secs(), "{wait}");
+                now += Duration::from_secs(wait);
+                throttle.admit(now).unwrap();
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    throttle.clear();
+    assert_eq!(throttle.policy.max_delay, LAN_MAX_DELAY);
+    assert_eq!(throttle.admit(now), Ok(()));
+}
+
+#[test]
+fn a_network_session_outlasts_a_week_of_use_but_not_a_week_unused() {
+    let start = Now::read();
+    let token = [1; 32];
+    let mut sessions = Sessions(Vec::new(), LAN);
+    sessions.insert(token, start);
+    let day = 24 * 60 * 60;
+    for days in [6, 12, 18, 24, 29] {
+        assert!(sessions.touch(&token, after(start, days * day)), "{days}");
+    }
+    assert!(!sessions.touch(&token, after(start, 30 * day)));
+    sessions.insert(token, start);
+    assert!(!sessions.touch(&token, after(start, 7 * day)));
+}
+
+#[test]
+fn setup_codes_are_grouped_distinct_and_read_leniently() {
+    let now = Now::read();
+    let (code, written) = Code::new(now).unwrap();
+    assert_ne!(written, Code::new(now).unwrap().1);
+    assert_eq!(written.len(), 19);
+    for group in written.split('-') {
+        assert_eq!(group.len(), 4);
+        assert!(group.bytes().all(|byte| CODE_ALPHABET.contains(&byte)));
+    }
+    assert!(code.matches(&written));
+    assert!(code.matches(&format!(" {} ", written.to_lowercase().replace('-', ""))));
+    assert!(!code.matches(&written[..18]));
+    assert!(!code.matches(&format!("{written}0")));
+    assert!(!code.expired(after(now, CODE_LIFETIME.as_secs() - 1)));
+    assert!(code.expired(after(now, CODE_LIFETIME.as_secs())));
+}
+
+#[test]
 fn tokens_have_one_written_form() {
     let token = random().unwrap();
     assert_ne!(token, random().unwrap());

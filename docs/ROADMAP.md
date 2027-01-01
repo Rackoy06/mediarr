@@ -59,7 +59,7 @@ Acceptance: deterministic import/reimport, version/conflict, schema failures, no
 
 ## Phase 8 — Discovery and requests
 
-Integrated request portal, local users/roles/scoped libraries, discovery provider, Plex availability adapter, approvals, duplicate request handling, acquisition linking, notifications. Keep normal UI simple and administrative controls separate. Optional tested adapters for external clients/Jellyfin/identity integrations.
+Household sign-up approved by the one administrator (specification section 14; it can be built ahead of the rest of this phase). Integrated request portal, local users/roles/scoped libraries, discovery provider, Plex availability adapter, approvals, duplicate request handling, acquisition linking, notifications. Keep normal UI simple and administrative controls separate. Optional tested adapters for external clients/Jellyfin/identity integrations.
 
 Acceptance: requester cannot read hidden anime or admin settings through UI, API, search, artwork, aggregates, status or event streams; approval/scoped auto-approval, already-available behavior, requests -> authorized pipeline; stale external availability not false truth; duplicate requests coalesce without leaking other users' data; accessibility and mobile workflow; test token isolation/revocation.
 

@@ -7,8 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::hosts::Allowed;
+
 pub const CONFIG_DIR_VAR: &str = "MEDIARR_CONFIG_DIR";
 pub const BIND_VAR: &str = "MEDIARR_BIND";
+/// `lan` switches on sign-in for a home network (ADR-017).
+pub const SIGN_IN_VAR: &str = "MEDIARR_SIGNIN";
+/// Further names a browser may use for it, comma separated.
+pub const ALLOWED_HOSTS_VAR: &str = "MEDIARR_ALLOWED_HOSTS";
 /// `1` switches on sign-in for local development (ADR-007).
 pub const DEV_SIGN_IN_VAR: &str = "MEDIARR_DEV_SIGNIN";
 /// The port of a test server on this computer, for development only (ADR-014).
@@ -34,6 +40,9 @@ pub enum ConfigError {
     InvalidBind,
     InvalidDevSignIn,
     DevSignInBind,
+    InvalidSignIn,
+    TwoSignIns,
+    InvalidAllowedHosts,
     InvalidSearchFixture,
     SearchFixtureNeedsSignIn,
 }
@@ -54,6 +63,12 @@ impl fmt::Display for ConfigError {
             ),
             Self::NotADirectory => write!(f, "{CONFIG_DIR_VAR} must name a directory."),
             Self::InvalidDevSignIn => write!(f, "{DEV_SIGN_IN_VAR} must be 0 or 1."),
+            Self::InvalidSignIn => write!(f, "{SIGN_IN_VAR} must be lan or off."),
+            Self::TwoSignIns => write!(f, "Set only one of {SIGN_IN_VAR} and {DEV_SIGN_IN_VAR}."),
+            Self::InvalidAllowedHosts => write!(
+                f,
+                "{ALLOWED_HOSTS_VAR} must be host names separated by commas, without ports."
+            ),
             Self::DevSignInBind => write!(
                 f,
                 "{DEV_SIGN_IN_VAR} needs {BIND_VAR} to be 127.0.0.1 or [::1] with a fixed port, such as {DEFAULT_BIND}."
@@ -94,7 +109,25 @@ pub fn bind_from_env() -> Result<SocketAddr, ConfigError> {
     }
 }
 
-/// Whether sign-in is switched on. It is refused for any address but the two loopback
+/// The names for a home network sign-in, if it is switched on. Without the variable the
+/// server only reports its status, so that an upgrade alone adds nothing to a network.
+pub fn network_sign_in() -> Result<Option<Allowed>, ConfigError> {
+    let value = env::var_os(SIGN_IN_VAR);
+    match value.as_ref().map(|value| value.to_str()) {
+        None | Some(Some("" | "off")) => Ok(None),
+        Some(Some("lan")) => {
+            let names = env::var_os(ALLOWED_HOSTS_VAR).unwrap_or_default();
+            names
+                .to_str()
+                .and_then(Allowed::new)
+                .map(Some)
+                .ok_or(ConfigError::InvalidAllowedHosts)
+        }
+        Some(_) => Err(ConfigError::InvalidSignIn),
+    }
+}
+
+/// Whether sign-in for development is switched on. It is refused for any address but the two loopback
 /// ones a `.localhost` name leads to, and for an automatic port: one port has to be taken
 /// on both.
 pub fn dev_sign_in(bind: SocketAddr) -> Result<bool, ConfigError> {

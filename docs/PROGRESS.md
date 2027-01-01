@@ -2,7 +2,7 @@
 
 [Mediarr — Development Dashboard](t3-thread://v2/e34c16e7-c00c-4507-98ba-f0149d2798e1/mcp:launch:832272a332a4c18d81337086208ba521b03a69fc3425447d686f8ef784fe280f) is reserved for owner-facing updates. T3 currently starts an agent turn when sending to an idle thread, so this file is the reporting fallback.
 
-Claude Code appends one entry after each meaningful checkpoint, using actual implementation evidence and distinguishing independent review from its own checks. Record the phase, outcome, results, limitations and next milestone. Include launch and verification steps when a build is ready for owner testing. For meaningful frontend changes, save a screenshot of the running build from a disposable setup in `docs/screenshots/` when capture is available. Claude mirrors new entries to the dashboard if T3 supports posting without starting a run. Otherwise this repository log is the reporting channel. Development proceeds after reporting.
+Claude Code appends one entry after each meaningful checkpoint, using actual implementation evidence and distinguishing independent review from its own checks. Record the phase, outcome, results, limitations and next milestone. Include launch and verification steps when a build is ready for owner testing. For meaningful frontend changes, save a screenshot of the running build from a disposable setup in `docs/screenshots/` when capture is available. This repository log is the reporting channel; nothing is posted to a dashboard thread (owner, 1 January 2027). Development proceeds after reporting.
 
 ## 2026-12-30 · Phase 0 · Foundation planning
 
@@ -288,3 +288,11 @@ Claude's checks: Windows locked gates, 241 Rust tests (2 ignored); image build, 
 The image is now `ghcr.io/rackoy06/mediarr-server`, set up like the owner's other containers: `PUID`, `PGID`, a config folder and no commands ([ADR-016](decisions/ADR-016-first-start-on-a-new-volume.md), [steps](TRUENAS.md)). `latest` (`sha256:c5a8842f…`) passed GitHub's compose checks and downloads without signing in. The repository and the older package stay private. The owner opened the status page.
 
 GPT accepted it for the status-page trial. Claude's checks: Windows locked gates; focused Linux tests (70), 89 setup checks, image smoke and a crash sweep in a Debian machine. The last **full** Linux run, before the final fix, had **one failure**, the parser timing test on an emulated CPU. Still a status page only: no sign-in from another device and no media features.
+
+## 2027-01-01 · Phase 1 · Sign-in on a home network · Ready for the owner's trial
+
+Like Radarr, a browser sign-in, switched on with `- MEDIARR_SIGNIN=lan` ([ADR-017](decisions/ADR-017-sign-in-on-a-home-network.md), [steps](TRUENAS.md)). The first account needs a setup code from the container's log. Plain HTTP, for a home network only.
+
+Claude's checks: Windows locked gates, frontend 130 tests, a 20-step run in headless Edge, and on a Debian machine the image, the compose file and an upgrade from the published image (unchanged without the new line). One native Linux failure: the parser timing test on an emulated CPU, which passed alone. Not run on TrueNAS.
+
+![Creating the first account](screenshots/lan-first-account-390.png)

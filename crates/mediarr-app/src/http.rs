@@ -52,6 +52,11 @@ enum ErrorCode {
     SignInStopped,
     InvalidCredentials,
     SignInUnavailable,
+    SetupRequired,
+    AlreadySetUp,
+    WrongSetupCode,
+    SetupCodeExpired,
+    AccountRefused,
     CheckRunning,
     NoSuchCheck,
     CheckUnavailable,
@@ -116,7 +121,7 @@ pub enum TestSearch {
     On(Arc<Fixture>),
 }
 pub fn router() -> Router {
-    finish(public())
+    secured(with_fallbacks(public()))
 }
 
 /// What the server knows about itself once it has started.
@@ -127,7 +132,8 @@ pub struct Facts {
     pub schema_version: u32,
 }
 
-/// Adds the session routes and the protected resources, for the opt-in only (ADR-007).
+/// Adds the session routes and the protected resources, for an opt-in only (ADR-007,
+/// ADR-017).
 /// `settings` are those read at start; no request reads them again.
 pub fn router_with_sign_in(
     state: Arc<SignIn>,
@@ -136,18 +142,29 @@ pub fn router_with_sign_in(
     check: DatabaseCheck,
     search: TestSearch,
 ) -> Router {
-    finish(public().merge(sign_in::routes(state, settings, facts, check, search)))
+    let on_network = state.on_network();
+    let hosts = Arc::clone(&state);
+    let router =
+        with_fallbacks(public().merge(sign_in::routes(state, settings, facts, check, search)));
+    secured(if on_network {
+        router.layer(middleware::from_fn_with_state(hosts, sign_in::known_hosts))
+    } else {
+        router
+    })
 }
 
 fn public() -> Router {
     Router::new().route("/api/v1/health", get(health))
 }
 
-fn finish(router: Router) -> Router {
+fn with_fallbacks(router: Router) -> Router {
     router
         .method_not_allowed_fallback(|| async { ApiError::METHOD_NOT_ALLOWED })
         .fallback(fallback)
-        .layer(middleware::from_fn(security_headers))
+}
+
+fn secured(router: Router) -> Router {
+    router.layer(middleware::from_fn(security_headers))
 }
 
 /// Liveness only: reveals nothing about configuration, version or host.

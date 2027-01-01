@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { currentSession, type Session } from "./api/session";
+  import FirstAccount from "./views/FirstAccount.svelte";
   import Signed from "./views/Signed.svelte";
   import SignIn from "./views/SignIn.svelte";
   import Status from "./views/Status.svelte";
@@ -8,7 +9,14 @@
   let session = $state<Session | { kind: "checking" }>({ kind: "checking" });
   let notice = $state("");
 
-  /** The one address at which sign-in works, on the port this page came from. */
+  /** Whether this page was opened on the computer that runs the development sign-in. */
+  const local = [
+    "localhost",
+    "127.0.0.1",
+    "[::1]",
+    "mediarr.localhost",
+  ].includes(location.hostname);
+  /** The one address at which that works, on the port this page came from. */
   const address = `http://mediarr.localhost${location.port ? `:${location.port}` : ""}/`;
 
   async function check() {
@@ -34,6 +42,13 @@
     <p role="status">Checking the server…</p>
   {:else if session.kind === "disabled"}
     <Status />
+  {:else if session.kind === "setup-required"}
+    <FirstAccount
+      onsignedin={(username) => (session = { kind: "signed-in", username })}
+      onexists={() =>
+        signedOut("There is already an account. Sign in with it.")}
+      onwrongaddress={wrongAddress}
+    />
   {:else if session.kind === "signed-out"}
     <SignIn
       {notice}
@@ -48,7 +63,16 @@
     />
   {:else if session.kind === "wrong-address"}
     <h2>Use Mediarr’s own address</h2>
-    <p>Sign-in works only at <a href={address}>{address}</a></p>
+    {#if local}
+      <p>
+        Sign-in works only at <a href={address}>{address}</a>
+      </p>
+    {:else}
+      <p>
+        Open Mediarr by its IP address and port, without a proxy in between,
+        then sign in again.
+      </p>
+    {/if}
   {:else}
     <div role="alert">
       <h2>Can’t reach Mediarr</h2>

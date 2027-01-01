@@ -2,10 +2,119 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Mediarr API",
-    "description": "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with the local development sign-in (MEDIARR_DEV_SIGNIN=1), requires Host mediarr.localhost:<port>, and answers with Cache-Control: no-store. There is no CORS.",
+    "description": "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with a sign-in switched on, and answers with Cache-Control: no-store. With MEDIARR_SIGNIN=lan the Host must be a private address, localhost or a listed name, and the session cookie is mediarr_session. With the development sign-in (MEDIARR_DEV_SIGNIN=1) the Host is mediarr.localhost:<port>, the cookie is __Host-mediarr_session and no account can be created. There is no CORS.",
     "version": "v1"
   },
   "paths": {
+    "/api/v1/account": {
+      "post": {
+        "tags": [],
+        "summary": "The first account only, on a home network server.",
+        "operationId": "create_account",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created and signed in; sets the session cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request, account_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused, wrong_setup_code, setup_code_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Error: request_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: already_set_up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error: too_many_attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: sign_in_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/diagnostics/database-check": {
       "get": {
         "tags": [],
@@ -443,7 +552,7 @@
             }
           },
           "401": {
-            "description": "Error: unauthorized",
+            "description": "Error: unauthorized, setup_required",
             "content": {
               "application/json": {
                 "schema": {
@@ -858,6 +967,11 @@
           "sign_in_stopped",
           "invalid_credentials",
           "sign_in_unavailable",
+          "setup_required",
+          "already_set_up",
+          "wrong_setup_code",
+          "setup_code_expired",
+          "account_refused",
           "check_running",
           "no_such_check",
           "check_unavailable",
@@ -878,6 +992,27 @@
             "$ref": "#/components/schemas/ErrorBody"
           }
         }
+      },
+      "FirstAccount": {
+        "type": "object",
+        "required": [
+          "code",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The setup code from the server's log."
+          },
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Found": {
         "type": "object",

@@ -16,6 +16,8 @@ use crate::{
 
 #[path = "contract_tests.rs"]
 mod contract;
+#[path = "network_tests.rs"]
+mod network;
 #[path = "search_tests.rs"]
 mod searching;
 

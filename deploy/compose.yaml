@@ -7,6 +7,8 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
+      # Sign-in for your home network. Without this line there is only a status page.
+      - MEDIARR_SIGNIN=lan
     volumes:
       - ./configs/mediarr:/config
     ports:

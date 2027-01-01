@@ -84,7 +84,7 @@ fn fits(document: &Value, schema: &Value, value: &Value) -> Result<(), String> {
 }
 
 /// The reply must be a documented one for this operation, with the documented body.
-fn documented(path: &str, method: &str, reply: &Reply) {
+pub(super) fn documented(path: &str, method: &str, reply: &Reply) {
     let document = document();
     let status = reply.status.as_u16().to_string();
     let response = &document["paths"][path][method.to_lowercase()]["responses"][&status];
@@ -152,13 +152,14 @@ impl Modify for Session {
     info(
         title = "Mediarr API",
         version = "v1",
-        description = "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with the local development sign-in (MEDIARR_DEV_SIGNIN=1), requires Host mediarr.localhost:<port>, and answers with Cache-Control: no-store. There is no CORS.",
+        description = "Generated from the route types by contract_tests.rs. Nothing has been released, so it may still change. Every route except health exists only with a sign-in switched on, and answers with Cache-Control: no-store. With MEDIARR_SIGNIN=lan the Host must be a private address, localhost or a listed name, and the session cookie is mediarr_session. With the development sign-in (MEDIARR_DEV_SIGNIN=1) the Host is mediarr.localhost:<port>, the cookie is __Host-mediarr_session and no account can be created. There is no CORS.",
     ),
     paths(
         crate::http::health,
         current,
         sign_in,
         sign_out,
+        create_account,
         modules,
         setup,
         system,

@@ -5,7 +5,7 @@ use std::{
     io,
     path::Path,
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -20,7 +20,7 @@ use mediarr_app::{
     outbound::Fixture,
     server::{self, Limits, ShutdownOutcome},
     settings::{self, Settings, SettingsError},
-    signin::SignIn,
+    signin::{self, SignIn},
     storage,
 };
 use tokio::net::TcpListener;
@@ -296,6 +296,13 @@ fn run(new_volume: bool) -> ExitCode {
         Ok(sign_in) => sign_in,
         Err(error) => return fail(&error, USAGE_ERROR),
     };
+    let network = match config::network_sign_in() {
+        Ok(network) => network,
+        Err(error) => return fail(&error, USAGE_ERROR),
+    };
+    if sign_in && network.is_some() {
+        return fail(&ConfigError::TwoSignIns, USAGE_ERROR);
+    }
     if fixture.is_some() && !sign_in {
         return fail(&ConfigError::SearchFixtureNeedsSignIn, USAGE_ERROR);
     }
@@ -310,7 +317,7 @@ fn run(new_volume: bool) -> ExitCode {
         }
     }
     // Held until exit: it keeps the database open and other processes out.
-    let opened = if sign_in {
+    let opened = if sign_in || network.is_some() {
         storage::open_private(&config.directory)
     } else {
         storage::open(&config.directory)
@@ -322,20 +329,33 @@ fn run(new_volume: bool) -> ExitCode {
     if let Some(backup) = &store.upgrade_backup {
         tracing::info!(%backup, "upgraded the database after backing it up in backups/");
     }
-    let sign_in = match sign_in
-        .then(|| SignIn::new(&store, &config.directory, config.bind.port()))
-        .transpose()
-    {
-        Ok(sign_in) => sign_in,
-        Err(error) => return fail(&error, 1),
-    };
     let facts = http::Facts {
         started,
         schema_version: store.schema_version,
     };
     // Only signed-in administrators can ask for a check, and nothing runs until one does.
-    let sign_in = sign_in.map(|sign_in| (sign_in, DatabaseCheck::new(&store)));
-    let check = sign_in.as_ref().map(|(_, check)| check.clone());
+    let check = (sign_in || network.is_some()).then(|| DatabaseCheck::new(&store));
+    // Shared with a home network sign-in, which may make the first account.
+    let store = Arc::new(Mutex::new(store));
+    let sign_in = match network {
+        Some(allowed) => SignIn::lan(&store, &config.directory, allowed).map(|(sign_in, code)| {
+            if let Some(code) = code {
+                announce(&code);
+            }
+            Some(sign_in)
+        }),
+        None => sign_in
+            .then(|| {
+                let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+                SignIn::new(&store, &config.directory, config.bind.port())
+            })
+            .transpose(),
+    };
+    let sign_in = match sign_in {
+        Ok(sign_in) => sign_in,
+        Err(error) => return fail(&error, 1),
+    };
+    let sign_in = sign_in.zip(check.clone());
     // Nothing to search with unless both the test server and its module were asked for.
     let search = match fixture {
         None => TestSearch::Off,
@@ -361,6 +381,18 @@ fn run(new_volume: bool) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(error.as_ref(), 1),
     }
+}
+
+/// The one place the setup code is written: the server's own log output.
+fn announce(code: &str) {
+    eprintln!();
+    eprintln!("  Mediarr setup code:  {code}");
+    eprintln!("  Open Mediarr in a browser and enter it to create the administrator account.");
+    eprintln!(
+        "  It works once, for {} minutes. Restart Mediarr for a new one. Keep this log private.",
+        signin::CODE_LIFETIME.as_secs() / 60
+    );
+    eprintln!();
 }
 
 fn fail(error: &dyn Error, code: u8) -> ExitCode {
@@ -391,11 +423,21 @@ async fn start(
     };
     let (listeners, router) = match sign_in {
         None => (vec![listen(config).await?], http::router()),
+        Some((sign_in, check)) if sign_in.on_network() => {
+            let listener = listen_on(config).await?;
+            tracing::warn!(
+                "sign-in for a home network is on; it is plain HTTP, so passwords and sessions can be read on the way"
+            );
+            (
+                vec![listener],
+                http::router_with_sign_in(Arc::new(sign_in), settings, facts, check, search),
+            )
+        }
         Some((sign_in, check)) => {
             // Both are taken before either serves anything.
             let listeners = server::bind_loopback(config.bind.port()).await?;
             tracing::warn!(
-                url = sign_in.origin(),
+                url = sign_in.origin().unwrap_or_default(),
                 "Mediarr is listening with sign-in for local development"
             );
             (
@@ -416,6 +458,16 @@ async fn start(
 
 /// The listener for the ordinary server, without sign-in.
 async fn listen(config: &Config) -> Result<TcpListener, Box<dyn Error>> {
+    let listener = listen_on(config).await?;
+    if !listener.local_addr()?.ip().is_loopback() {
+        tracing::warn!(
+            "Mediarr has no sign-in for other devices and accepts connections from them"
+        );
+    }
+    Ok(listener)
+}
+
+async fn listen_on(config: &Config) -> Result<TcpListener, Box<dyn Error>> {
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("Cannot listen on {}: {error}", config.bind))?;
@@ -425,11 +477,6 @@ async fn listen(config: &Config) -> Result<TcpListener, Box<dyn Error>> {
         tracing::info!(%address, "Mediarr is listening");
     } else {
         tracing::info!(%address, url = %format_args!("http://{address}"), "Mediarr is listening");
-    }
-    if !address.ip().is_loopback() {
-        tracing::warn!(
-            "Mediarr has no sign-in for other devices and accepts connections from them"
-        );
     }
     Ok(listener)
 }

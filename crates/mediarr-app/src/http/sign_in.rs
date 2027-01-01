@@ -1,5 +1,5 @@
-//! The session routes and the protected resources (ADR-007 to ADR-009). Nothing here
-//! changes stored data.
+//! The session routes and the protected resources (ADR-007 to ADR-009, ADR-017). The one
+//! change to stored data made from here is the first account of a home network server.
 
 use std::{sync::Arc, time::Duration};
 
@@ -7,10 +7,10 @@ use axum::{
     Json, Router,
     body::{Body, to_bytes},
     extract::{Path, Request, State},
-    http::{HeaderMap, HeaderName, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::Zeroizing;
@@ -19,13 +19,18 @@ use zeroize::Zeroizing;
 use super::ErrorEnvelope;
 use super::{ApiError, ErrorCode, Facts, TestSearch, no_store, search};
 use crate::{
+    accounts::Rejected,
     dbcheck::{self, DatabaseCheck, Outcome, Problem, Snapshot},
     modules::{self, CATALOG, SEARCH_FIXTURE_MODULE},
     settings::{Settings, Source},
-    signin::{self, LIFETIME, Refusal, SignIn, Token},
+    signin::{self, Refusal, SetupRefusal, SignIn, Token},
 };
 
+/// For local development, where a browser accepts `Secure` cookies over its own loopback.
 const COOKIE: &str = "__Host-mediarr_session";
+/// For a home network over plain HTTP, which cannot set a `Secure` cookie. A future
+/// HTTPS mode must keep its own name and never accept this one.
+const NETWORK_COOKIE: &str = "mediarr_session";
 const CUSTOM_HEADER: HeaderName = HeaderName::from_static("x-mediarr-request");
 const MAX_BODY: usize = 4096;
 const BODY_TIME: Duration = Duration::from_secs(10);
@@ -42,6 +47,16 @@ const WRONG_ADDRESS: ApiError = error(
     StatusCode::FORBIDDEN,
     ErrorCode::RequestRefused,
     "This request did not come through Mediarr's own address.",
+);
+const WRONG_NETWORK_ADDRESS: ApiError = error(
+    StatusCode::FORBIDDEN,
+    ErrorCode::RequestRefused,
+    "Open Mediarr by its IP address, such as http://192.168.1.10:8967, or add the name you used to MEDIARR_ALLOWED_HOSTS.",
+);
+const SETUP_REQUIRED: ApiError = error(
+    StatusCode::UNAUTHORIZED,
+    ErrorCode::SetupRequired,
+    "Create the administrator account first.",
 );
 const UNAUTHORIZED: ApiError = error(
     StatusCode::UNAUTHORIZED,
@@ -75,6 +90,8 @@ pub(super) fn routes(
     };
     let (read, start) = (check.clone(), check.clone());
     router
+        // Only a home network server can lack an account, and so make one.
+        .route("/api/v1/account", post(create_account))
         .route(
             "/api/v1/diagnostics/database-check",
             get(move |state, headers| check_state(state, headers, read.clone()))
@@ -111,39 +128,81 @@ fn only<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     values.next().is_none().then_some(value)
 }
 
+/// The `Host` of a request, if this server answers to it.
+fn addressed<'a>(state: &SignIn, headers: &'a HeaderMap, uri: &Uri) -> Option<&'a str> {
+    only(headers, &header::HOST).filter(|host| {
+        state.addressed(host)
+            && uri
+                .authority()
+                .is_none_or(|authority| authority.as_str() == *host)
+    })
+}
+
+fn wrong_address(state: &SignIn) -> ApiError {
+    if state.on_network() {
+        WRONG_NETWORK_ADDRESS
+    } else {
+        WRONG_ADDRESS
+    }
+}
+
+/// For a home network: nothing at all, pages included, is served under another name.
+pub(super) async fn known_hosts(
+    State(state): State<Arc<SignIn>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if addressed(&state, request.headers(), request.uri()).is_some() {
+        return next.run(request).await;
+    }
+    let refusal = wrong_address(&state);
+    if super::is_api_path(request.uri().path()) {
+        refusal.into_response()
+    } else {
+        (refusal.status, no_store(), refusal.message).into_response()
+    }
+}
+
 /// Refuses other host names, and changes asked for by other pages.
 async fn guard(State(state): State<Arc<SignIn>>, request: Request, next: Next) -> Response {
     let headers = request.headers();
-    let right_host = only(headers, &header::HOST) == Some(state.host())
-        && request
-            .uri()
-            .authority()
-            .is_none_or(|authority| authority.as_str() == state.host());
+    let host = addressed(&state, headers, request.uri());
     let safe = [Method::GET, Method::HEAD].contains(request.method());
     let fetch_site = HeaderName::from_static("sec-fetch-site");
     let own_page = safe
-        || (only(headers, &header::ORIGIN) == Some(state.origin())
+        || (only(headers, &header::ORIGIN)
+            .zip(host)
+            .is_some_and(|(origin, host)| state.own_origin(host, origin))
             && only(headers, &CUSTOM_HEADER) == Some("1")
             && (!headers.contains_key(&fetch_site)
                 || only(headers, &fetch_site) == Some("same-origin"))
             && (request.method() != Method::POST
                 || only(headers, &header::CONTENT_TYPE) == Some("application/json")));
-    if right_host && own_page {
+    if host.is_some() && own_page {
         next.run(request).await
     } else {
-        WRONG_ADDRESS.into_response()
+        wrong_address(&state).into_response()
+    }
+}
+
+fn cookie_name(state: &SignIn) -> &'static str {
+    if state.on_network() {
+        NETWORK_COOKIE
+    } else {
+        COOKIE
     }
 }
 
 /// The session cookie, if exactly one was sent and it is well formed.
-fn presented(headers: &HeaderMap) -> Option<Token> {
+fn presented(state: &SignIn, headers: &HeaderMap) -> Option<Token> {
+    let cookie = cookie_name(state);
     let mut found = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .filter(|(name, _)| *name == COOKIE);
+        .filter(|(name, _)| *name == cookie);
     let (_, value) = found.next()?;
     found
         .next()
@@ -153,15 +212,17 @@ fn presented(headers: &HeaderMap) -> Option<Token> {
 }
 
 pub(super) fn session(state: &SignIn, headers: &HeaderMap) -> Result<Token, ApiError> {
-    presented(headers)
+    presented(state, headers)
         .filter(|token| state.authenticated(token))
         .ok_or(UNAUTHORIZED)
 }
 
-fn set_cookie(value: &str, age: u64) -> [(HeaderName, String); 1] {
+fn set_cookie(state: &SignIn, value: &str, age: u64) -> [(HeaderName, String); 1] {
+    let name = cookie_name(state);
+    let secure = if state.on_network() { "" } else { " Secure;" };
     [(
         header::SET_COOKIE,
-        format!("{COOKIE}={value}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict"),
+        format!("{name}={value}; Path=/; Max-Age={age};{secure} HttpOnly; SameSite=Strict"),
     )]
 }
 
@@ -274,12 +335,110 @@ async fn sign_in(State(state): State<Arc<SignIn>>, request: Request) -> Response
         Ok(token) => token,
         Err(refusal) => return refused(refusal),
     };
+    signed_in(&state, &parts.headers, &token)
+}
+
+fn signed_in(state: &SignIn, headers: &HeaderMap, token: &Token) -> Response {
     // A cookie that came with the request is never taken over, and ends here.
-    if let Some(old) = presented(&parts.headers) {
+    if let Some(old) = presented(state, headers) {
         state.sign_out(&old);
     }
-    let cookie = set_cookie(&signin::hex(&token), LIFETIME.as_secs());
-    (no_store(), cookie, account(&state)).into_response()
+    let cookie = set_cookie(state, &signin::hex(token), state.lifetime());
+    (no_store(), cookie, account(state)).into_response()
+}
+
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstAccount {
+    /// The setup code from the server's log.
+    code: String,
+    username: String,
+    password: String,
+}
+
+fn setup_refused(refusal: SetupRefusal) -> Response {
+    let (status, code, message) = match refusal {
+        SetupRefusal::Busy => return refused(Refusal::Busy),
+        SetupRefusal::AlreadySetUp => (
+            StatusCode::CONFLICT,
+            ErrorCode::AlreadySetUp,
+            "There is already an account. Sign in with it.",
+        ),
+        SetupRefusal::CodeExpired => (
+            StatusCode::FORBIDDEN,
+            ErrorCode::SetupCodeExpired,
+            "That setup code has expired. Restart Mediarr and use the new one from its log.",
+        ),
+        SetupRefusal::WrongCode => (
+            StatusCode::FORBIDDEN,
+            ErrorCode::WrongSetupCode,
+            "That is not the setup code. Use the newest one in Mediarr's log.",
+        ),
+        SetupRefusal::Rejected(rejected) => (
+            StatusCode::BAD_REQUEST,
+            ErrorCode::AccountRefused,
+            rule(rejected),
+        ),
+        SetupRefusal::Listed => (
+            StatusCode::BAD_REQUEST,
+            ErrorCode::AccountRefused,
+            rule(Rejected::Expected),
+        ),
+        SetupRefusal::Unavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::SignInUnavailable,
+            "The account could not be created. See the server's log.",
+        ),
+    };
+    error(status, code, message).into_response()
+}
+
+/// The words of [`Rejected`], as the API's errors need them: fixed text.
+const fn rule(rejected: Rejected) -> &'static str {
+    match rejected {
+        Rejected::Username => "A user name is 3 to 32 of: a-z, 0-9, dot, _ and -.",
+        Rejected::TooShort => "The password needs at least 15 characters. Spaces count.",
+        Rejected::TooLong => "The password can be at most 256 characters and 1024 bytes.",
+        Rejected::ControlCharacter => "The password cannot contain control characters.",
+        Rejected::Expected => "That password is too easy to guess.",
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    post, path = "/api/v1/account",
+    params(
+        ("Origin" = String, Header, description = "Mediarr's own origin"),
+        ("X-Mediarr-Request" = String, Header, description = "1")
+    ),
+    request_body = FirstAccount,
+    responses(
+        (status = 200, description = "Created and signed in; sets the session cookie", body = Account),
+        (status = 400, description = "Error: invalid_request, account_refused", body = ErrorEnvelope),
+        (status = 403, description = "Error: request_refused, wrong_setup_code, setup_code_expired", body = ErrorEnvelope),
+        (status = 408, description = "Error: request_timeout", body = ErrorEnvelope),
+        (status = 409, description = "Error: already_set_up", body = ErrorEnvelope),
+        (status = 429, description = "Error: too_many_attempts", body = ErrorEnvelope),
+        (status = 503, description = "Error: sign_in_unavailable", body = ErrorEnvelope),
+    ),
+))]
+/// The first account only, on a home network server.
+async fn create_account(State(state): State<Arc<SignIn>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let entered: FirstAccount = match read(body).await {
+        Ok(entered) => entered,
+        Err(error) => return error.into_response(),
+    };
+    let code = Zeroizing::new(entered.code);
+    let username = Zeroizing::new(entered.username);
+    let password = Zeroizing::new(entered.password);
+    match Arc::clone(&state)
+        .create_first(code, username, password)
+        .await
+    {
+        Ok(token) => signed_in(&state, &parts.headers, &token),
+        Err(refusal) => setup_refused(refusal),
+    }
 }
 
 #[cfg_attr(test, utoipa::path(
@@ -287,11 +446,14 @@ async fn sign_in(State(state): State<Arc<SignIn>>, request: Request) -> Response
     security(("session" = [])),
     responses(
         (status = 200, description = "Signed in", body = Account),
-        (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
+        (status = 401, description = "Error: unauthorized, setup_required", body = ErrorEnvelope),
         (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
     ),
 ))]
 async fn current(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Response {
+    if state.needs_setup() {
+        return SETUP_REQUIRED.into_response();
+    }
     match session(&state, &headers) {
         Ok(_) => (no_store(), account(&state)).into_response(),
         Err(error) => error.into_response(),
@@ -315,7 +477,8 @@ async fn sign_out(State(state): State<Arc<SignIn>>, headers: HeaderMap) -> Respo
     match session(&state, &headers) {
         Ok(token) => {
             state.sign_out(&token);
-            (StatusCode::NO_CONTENT, no_store(), set_cookie("", 0)).into_response()
+            let cleared = set_cookie(&state, "", 0);
+            (StatusCode::NO_CONTENT, no_store(), cleared).into_response()
         }
         Err(error) => error.into_response(),
     }

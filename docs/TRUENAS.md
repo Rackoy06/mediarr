@@ -16,6 +16,7 @@ services:
       - PUID=568
       - PGID=568
       - TZ=Europe/London
+      - MEDIARR_SIGNIN=lan
     volumes:
       - ./configs/mediarr:/config
     ports:
@@ -28,15 +29,27 @@ networks:
   arr:
 ```
 
-Open `http://your-nas:8967`. Expect "Mediarr is running", and the container shown as healthy
-after about half a minute.
+Open `http://your-nas-ip:8967` and create your account:
 
-**It is a status page only so far.** Sign-in, and with it the test search, does not work from
-another device yet ([ADR-015](decisions/ADR-015-sign-in-from-another-device.md)). The page
-has no sign-in: anyone on your network who opens the address sees it. Do not forward the port
-on your router.
+1. In Dockge, open the container's log and find `Mediarr setup code:`.
+2. Enter that code in the page with a user name and a password of at least 15 characters.
 
+The code works once, for 30 minutes. Restart the container for a new one. Keep the log to
+yourself until the account exists. After that, sign in with your name and password.
+
+**Home network only.** The page is not encrypted, so someone on the same network could read
+your password: use one you use nowhere else, and do not forward the port on your router
+([ADR-017](decisions/ADR-017-sign-in-on-a-home-network.md)). Sign-in lasts 7 days unused and
+ends when Mediarr restarts. There is nothing to manage yet once you are in.
+
+- Use the address with numbers. To use a name such as `tower.local`, add
+  `- MEDIARR_ALLOWED_HOSTS=tower.local`, or the page is refused.
+- Forgotten password: stop the container, then run
+  `docker compose run --rm mediarr admin reset-password`.
+- If the log says other users can reach the configuration directory, the folder was made with
+  wider permissions. Run the `chmod` it names, or use a new, empty folder.
 - `TZ` has no effect yet.
+- Without the `MEDIARR_SIGNIN` line, the address shows only "Mediarr is running".
 - If the log says the folder holds files but no database, do not delete `mediarr.lock` to get
   past it before checking whether a database was lost. For a new installation, use a new,
   empty folder.

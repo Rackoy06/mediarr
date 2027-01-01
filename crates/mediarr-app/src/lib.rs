@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod config;
 pub mod dbcheck;
 pub mod healthcheck;
+pub mod hosts;
 pub mod http;
 pub mod modules;
 pub mod outbound;

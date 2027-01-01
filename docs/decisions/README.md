@@ -19,6 +19,8 @@ Each significant decision gets a file named `ADR-NNN-title.md` with its status, 
 | [013](ADR-013-indexer-transport.md) | Outbound transport and security for indexers | Transport accepted by GPT; the server uses it only for the development test search | 2026-12-31 |
 | [014](ADR-014-development-search.md) | Manual search of a development test server | Accepted by GPT for Windows testing, test fixture only | 2026-12-31 |
 | [015](ADR-015-sign-in-from-another-device.md) | Sign-in from another device | Proposal reviewed by GPT; needs the owner's proxy details and approval | 2026-12-31 |
+| [016](ADR-016-first-start-on-a-new-volume.md) | First start in an empty folder | Reviewed by GPT | 2026-12-31 |
+| [017](ADR-017-sign-in-on-a-home-network.md) | Sign-in on a home network | Approved by GPT with changes; owner asked for it | 2026-12-31 |
 
 ## Awaiting a decision
 

@@ -19,6 +19,8 @@ If actual code disagrees with docs, identify the discrepancy and preserve existi
 
 ## T3 collaboration roles
 
+Owner decision, 1 January 2027: do not post progress logs to the development dashboard thread. GPT consultation carries on as below.
+
 - **Owner (Rackoy06)** sets product priorities and retains the approval authority below.
 - **Claude Code** leads day-to-day development. It scopes related tasks, makes routine implementation decisions, runs tests and benchmarks, and owns status, documentation, screenshots and dashboard reporting.
 - **GPT** reviews meaningful checkpoints independently and evaluates major architecture decisions and critical security, file-safety, persistence or performance changes. Review provides no substitute for owner authorisation.
