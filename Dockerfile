@@ -5,7 +5,9 @@ WORKDIR /src/frontend
 COPY frontend/.npmrc frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
-RUN npm run build
+# The commit of this build, for the link to its source.
+ARG REVISION=main
+RUN VITE_REVISION="$REVISION" npm run build
 
 FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS build
 WORKDIR /src

@@ -171,8 +171,8 @@ describe("opening the page with sign-in on", () => {
     replies["GET /api/v1/session"] = [json(403, error("request_refused"))];
     render(App);
     await shows("Sign-in works only at");
-    const link = screen.getByRole<HTMLAnchorElement>("link");
-    expect(link.href).toMatch(/^http:\/\/mediarr\.localhost(:\d+)?\/$/);
+    const [link] = screen.getAllByRole<HTMLAnchorElement>("link");
+    expect(link?.href).toMatch(/^http:\/\/mediarr\.localhost(:\d+)?\/$/);
     expect(screen.queryByLabelText("Password")).toBeNull();
   });
 
@@ -952,5 +952,16 @@ describe("Prowlarr", () => {
     screen.getByText("<img src=x>");
     screen.getByText("Mine · 2.0 GiB · 7 seeders · 3 days old");
     expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("the licence", () => {
+  it("offers the source code on every screen", async () => {
+    replies["GET /api/v1/session"] = [signedOut];
+    render(App);
+    const link = screen.getByRole("link", { name: "Source code" });
+    expect(link.getAttribute("href")).toBe(
+      "https://github.com/Rackoy06/mediarr/tree/main",
+    );
   });
 });

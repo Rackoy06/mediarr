@@ -1,4 +1,7 @@
 <script lang="ts">
+  /** The image build names its own commit. */
+  const source = `https://github.com/Rackoy06/mediarr/tree/${import.meta.env.VITE_REVISION ?? "main"}`;
+
   import { onMount } from "svelte";
   import { currentSession, type Session } from "./api/session";
   import FirstAccount from "./views/FirstAccount.svelte";
@@ -80,4 +83,17 @@
     </div>
     <button type="button" onclick={() => void check()}>Check again</button>
   {/if}
+
+  <!-- AGPL: whoever uses Mediarr over a network is offered the source of this build. -->
+  <footer>
+    <a href={source} target="_blank" rel="noreferrer">Source code</a> (AGPL-3.0)
+  </footer>
 </main>
+
+<style>
+  footer {
+    margin-top: 3rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+</style>
