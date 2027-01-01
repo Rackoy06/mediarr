@@ -904,7 +904,7 @@ async fn system_needs_a_live_session_and_reports_what_is_held_in_memory() {
     let first: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(first.as_object().unwrap().len(), 3, "{first}");
     assert_eq!(first["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(first["schema_version"], 3);
+    assert_eq!(first["schema_version"], 4);
     // Seconds, not milliseconds.
     let uptime = first["uptime_seconds"].as_u64().unwrap();
     assert!((90..150).contains(&uptime), "{uptime}");

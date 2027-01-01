@@ -71,6 +71,7 @@ enum ErrorCode {
     MetadataFailed,
     MetadataNotStored,
     DownloadGone,
+    DownloadClaimed,
     DownloadRefused,
     DownloadUnknown,
     DownloadUnsupported,
@@ -133,6 +134,7 @@ impl IntoResponse for ApiError {
     }
 }
 
+mod auto;
 mod downloads;
 mod library;
 mod prowlarr;

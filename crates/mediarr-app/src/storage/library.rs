@@ -131,8 +131,11 @@ impl Store {
     pub fn remove_title(&mut self, kind: &str, tmdb_id: u32) -> Result<(), StorageError> {
         let failed = database("remove from the library");
         let change = self.connection.transaction().map_err(&failed)?;
+        // What was sent stays on record, so that it is not sent again.
         for sql in [
-            "DELETE FROM library_units WHERE kind = ?1 AND tmdb_id = ?2",
+            "DELETE FROM auto_titles WHERE kind = ?1 AND tmdb_id = ?2",
+            // What was sent stays linked, so that another release is not added beside it.
+            "DELETE FROM library_units WHERE kind = ?1 AND tmdb_id = ?2 AND hash IS NULL",
             "DELETE FROM library_titles WHERE kind = ?1 AND tmdb_id = ?2",
         ] {
             change
@@ -178,6 +181,16 @@ impl Store {
             "UPDATE library_units SET hash = ?5, client = ?6, completed = 0
              WHERE kind = ?1 AND tmdb_id = ?2 AND season = ?3 AND episode = ?4",
             &[&hash, &client],
+        )
+    }
+
+    /// Unlinks a unit, only where it is still linked to this torrent.
+    pub fn clear_grab(&mut self, unit: UnitKey<'_>, hash: &str) -> Result<(), StorageError> {
+        self.unit(
+            unit,
+            "UPDATE library_units SET hash = NULL, client = NULL, completed = 0
+             WHERE kind = ?1 AND tmdb_id = ?2 AND season = ?3 AND episode = ?4 AND hash = ?5",
+            &[&hash],
         )
     }
 

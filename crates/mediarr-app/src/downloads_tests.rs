@@ -13,10 +13,12 @@ const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 const SESSION: Token = [7; 32];
 const PASSWORD: &str = "canary-password";
 
-type Reply = (&'static str, &'static str, String);
+pub(crate) type Reply = (&'static str, &'static str, String);
 
 /// Answers each reply in turn, one connection each, and hands back what it was sent.
-fn server(replies: impl FnOnce(&str) -> Vec<Reply>) -> (String, thread::JoinHandle<Vec<String>>) {
+pub(crate) fn server(
+    replies: impl FnOnce(&str) -> Vec<Reply>,
+) -> (String, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let replies = replies(&url);
@@ -54,11 +56,11 @@ fn server(replies: impl FnOnce(&str) -> Vec<Reply>) -> (String, thread::JoinHand
     (url, served)
 }
 
-fn ok(body: &str) -> Reply {
+pub(crate) fn ok(body: &str) -> Reply {
     ("200 OK", "", body.to_owned())
 }
 
-fn signed_in() -> [Reply; 2] {
+pub(crate) fn signed_in() -> [Reply; 2] {
     [
         (
             "200 OK",

@@ -65,6 +65,11 @@ jobs:
                       body = torrent
                   elif self.path.startswith("/api/v1/system/status"):
                       body = json.dumps({"appName": "Prowlarr", "version": "ci"}).encode()
+                  elif "Made" in self.path:
+                      wanted = "magnet:?xt=urn:btih:" + hashlib.sha1(b"a wanted made-up film").hexdigest()
+                      body = json.dumps([{"indexer": "ci", "protocol": "torrent", "size": 8, "seeders": 9,
+                                          "categories": [{"id": 2000}], "magnetUrl": wanted,
+                                          "title": "Made.Up.Film.2001.1080p.WEB-DL"}]).encode()
                   else:
                       one = {"indexer": "ci", "protocol": "torrent", "size": 8}
                       films, anime = [{"id": 2000}], [{"id": 5070}]
@@ -129,6 +134,54 @@ jobs:
               pass
           print("added both to qBittorrent", sys.version.split()[0])
           PY
+          # A wanted film, switched on for itself, written while Mediarr is stopped.
+          cat > "$RUNNER_TEMP/grab/seed.py" <<'PY'
+          import sqlite3
+          db = sqlite3.connect("/config/mediarr.db")
+          with db:
+              db.execute("INSERT INTO library_titles (kind, tmdb_id, title, year, anime, monitored, seasons, added_at)"
+                         " VALUES ('movie', 1, 'Made Up Film', 2001, 0, 1, 0, '2001-01-01T00:00:00.000Z')")
+              db.execute("INSERT INTO auto_titles VALUES ('movie', 1, '2001-01-01', '2001-01-01')")
+          db.close()
+          PY
+          # Switches automatic downloading on and waits for the add, or, after a restart,
+          # sees that it is off again and that nothing more was added.
+          cat > "$RUNNER_TEMP/grab/auto.py" <<'PY'
+          import json, sys, time, urllib.parse, urllib.request
+          from http.cookiejar import CookieJar
+          password, step = sys.argv[1], sys.argv[2]
+          base = "http://mediarr:8967"
+          web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+          def send(path, data=None):
+              headers = {"Origin": base, "X-Mediarr-Request": "1", "Content-Type": "application/json"}
+              body = None if data is None else json.dumps(data).encode()
+              return json.load(web.open(urllib.request.Request(base + path, body, headers), timeout=30))
+          for attempt in range(60):
+              try:
+                  urllib.request.urlopen(base + "/api/v1/health", timeout=2)
+                  break
+              except OSError:
+                  time.sleep(1)
+          send("/api/v1/session", {"username": "sam", "password": "walnut-ferry-canary-4826"})
+          qbit = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+          form = urllib.parse.urlencode({"username": "admin", "password": password}).encode()
+          qbit.open(urllib.request.Request("http://qbit:8080/api/v2/auth/login", form, {"Referer": "http://qbit:8080"}))
+          listed = lambda: json.load(qbit.open("http://qbit:8080/api/v2/torrents/info"))
+          if step == "on":
+              said = send("/api/v1/auto", {"enabled": True, "resolutions": [1080, 720],
+                                           "film_gib": 15, "episode_gib": 4, "min_seeds": 3})
+              assert said["enabled"], said
+              end = time.time() + 180
+              while time.time() < end and len(listed()) < 3:
+                  time.sleep(5)
+          else:
+              said = send("/api/v1/auto")
+              assert not said["enabled"] and said["paused"], said
+              time.sleep(90)
+          found = listed()
+          assert sorted(torrent["category"] for torrent in found) == ["anime", "films", "films"], found
+          print("sent the wanted film by itself, once")
+          PY
           docker network create --internal grab
           docker run -d --name qbit --network grab -e QBT_LEGAL_NOTICE=confirm -e QBT_WEBUI_PORT=8080 "$QBITTORRENT"
           docker run -d --name prowlarr --network grab -v "$RUNNER_TEMP/grab/prowlarr.py:/p.py:ro" python:3-alpine python /p.py
@@ -147,6 +200,19 @@ jobs:
             docker logs qbit
             exit 1
           fi
+          # Automatic download: one add for a wanted film; after a restart, off and no second.
+          docker stop mediarr
+          docker run --rm --user 568:568 -v "$RUNNER_TEMP/grab/config:/config" \
+            -v "$RUNNER_TEMP/grab/seed.py:/s.py:ro" python:3-alpine python /s.py
+          looked() {
+            docker run --rm --network grab -v "$RUNNER_TEMP/grab/auto.py:/a.py:ro" \
+              python:3-alpine python /a.py "$password" "$1" || { docker logs mediarr; exit 1; }
+          }
+          docker start mediarr
+          looked on
+          docker restart mediarr
+          looked restarted
+          test "$(docker logs mediarr 2>&1 | grep -c 'sent a release automatically')" = 1
           if docker logs mediarr 2>&1 | grep -qF "$password"; then exit 1; fi
           docker rm -f qbit prowlarr mediarr
           docker network rm grab

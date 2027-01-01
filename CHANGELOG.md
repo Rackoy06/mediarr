@@ -6,6 +6,7 @@ Notable changes are recorded here. No version has been released, and the version
 
 ### Added
 
+- Automatic downloading, off until switched on both under Releases and on a title's own page: wanted films once released, and new episodes, within your size, picture and seed rules, at most 10 a day. It switches off whenever Mediarr restarts. A second release of something already in qBittorrent is now refused ([ADR-022](docs/decisions/ADR-022-automatic-download.md)). Upgrading backs the database up first; older versions cannot open it afterwards.
 - One search for films, shows and anime, with posters, seasons and episodes, and releases from your Prowlarr when you ask ([ADR-019](docs/decisions/ADR-019-title-search.md)). Needs your own TMDB token. Nothing is downloaded.
 - The signed-in pages are split into Titles, Releases and System.
 - A page for each film and show: wide picture, TMDB rating, description, cast and recommendations.

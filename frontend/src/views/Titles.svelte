@@ -26,6 +26,7 @@
     type Target,
   } from "../api/library";
   import { entryFor, refresh, take, unitFor } from "../shelf.svelte";
+  import AutoTitle from "./AutoTitle.svelte";
   import Badge from "./Badge.svelte";
   import tmdbLogo from "../assets/tmdb-logo.svg?no-inline";
   import Releases from "./Releases.svelte";
@@ -454,6 +455,17 @@
         </button>
       {/if}
     </div>
+
+    {#key `${chosen.kind}-${chosen.id}`}
+      <AutoTitle
+        kind={chosen.kind}
+        id={chosen.id}
+        anime={chosen.anime}
+        {leaving}
+        {onsignedout}
+        onchange={() => void refresh().then(shelved)}
+      />
+    {/key}
 
     {#if seasons}
       <div class="actions" role="group" aria-label="Seasons">

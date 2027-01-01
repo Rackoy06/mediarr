@@ -6,6 +6,7 @@
     type Module,
     type SetupModule,
   } from "../api/session";
+  import Automatic from "./Automatic.svelte";
   import Downloader from "./Downloader.svelte";
   import Prowlarr from "./Prowlarr.svelte";
   import Search from "./Search.svelte";
@@ -151,6 +152,10 @@
       {/if}
       <Prowlarr {leaving} {onsignedout} />
       <Downloader {leaving} {onsignedout} />
+      <!-- Made when the page is shown, so that it shows what is so now. -->
+      {#if page === "Releases"}
+        <Automatic {leaving} {onsignedout} />
+      {/if}
     </div>
 
     <div class="cards" hidden={page !== "System"}>

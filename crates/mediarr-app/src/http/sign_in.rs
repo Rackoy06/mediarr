@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     accounts::Rejected,
+    auto::Auto,
     dbcheck::{self, DatabaseCheck, Outcome, Problem, Snapshot},
     downloads::Downloads,
     library::Library,
@@ -110,7 +111,21 @@ pub(super) fn routes(
         downloads: Arc::clone(&grabs),
     });
     let router = match &shelves {
-        Some(shelves) => router.merge(super::library::routes(shelves.clone())),
+        Some(shelves) => {
+            let auto = Arc::new(Auto::new(
+                Arc::clone(&shelves.library),
+                Arc::clone(&grabs),
+                Arc::clone(&indexers),
+                Arc::clone(&tmdb),
+            ));
+            // Without a runtime there is nothing to run it on, as when only describing.
+            if tokio::runtime::Handle::try_current().is_ok() {
+                Arc::clone(&auto).run();
+            }
+            router
+                .merge(super::library::routes(shelves.clone()))
+                .merge(super::auto::routes(auto))
+        }
         None => router,
     };
     router

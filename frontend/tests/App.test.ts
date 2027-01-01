@@ -67,6 +67,25 @@ const checked = (
     seconds: state === "not_run" ? null : 1,
   });
 
+const auto = (over: object = {}) =>
+  json(200, {
+    enabled: false,
+    paused: "",
+    resolutions: [1080, 720],
+    film_gib: 15,
+    episode_gib: 4,
+    min_seeds: 3,
+    daily_cap: 10,
+    sent_today: 0,
+    client: "http://qbit:8080",
+    films_category: "films",
+    shows_category: "",
+    anime_category: "",
+    titles: [],
+    sent: [],
+    ...over,
+  });
+
 beforeEach(() => {
   at("http://mediarr.localhost:8967/");
   replies = {
@@ -77,6 +96,7 @@ beforeEach(() => {
       json(200, { url: null, films: "", shows: "", anime: "" }),
     ],
     "GET /api/v1/system": [details(5)],
+    "GET /api/v1/auto": [auto()],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
   request.mockImplementation(async (path, init) => {
@@ -1169,6 +1189,65 @@ describe("titles", () => {
       await screen.findByRole("button", { name: "I already have this" }),
     );
     await screen.findByRole("button", { name: "✓ I have this" });
+  });
+
+  it("says what automatic downloading will do before it is switched on", async () => {
+    replies["GET /api/v1/metadata"] = [json(200, { configured: true })];
+    replies["GET /api/v1/titles/trending"] = [
+      json(200, { titles: [title("movie", 1)] }),
+    ];
+    replies["POST /api/v1/library/movie/1/auto"] = [
+      auto({
+        titles: [{ kind: "movie", id: 1, since: "2027-01-01", released: null }],
+      }),
+    ];
+    render(App);
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Film · 1999/ }),
+    );
+    await shows("by itself, without asking");
+    expect(page()).toContain("1080p or 720p, up to 15 GiB, at least 3 seeds");
+    expect(page()).toContain("At most 10 downloads a day.");
+    expect(page()).toContain("Sent to http://qbit:8080 in category films.");
+    expect(page()).toContain("switched off overall");
+    await fireEvent.click(button("Download automatically"));
+    await shows("✓ Downloading automatically");
+    expect(page()).toContain("no release date");
+    const [, init] =
+      request.mock.calls.find(
+        ([path]) => String(path) === "/api/v1/library/movie/1/auto",
+      ) ?? [];
+    expect(init?.body).toBe(JSON.stringify({ auto: true }));
+  });
+
+  it("saves the rules of automatic downloading", async () => {
+    replies["GET /api/v1/auto"] = [
+      auto({ paused: "Mediarr has restarted since this was switched on." }),
+    ];
+    replies["POST /api/v1/auto"] = [auto({ enabled: true })];
+    render(App);
+    await visit("Releases");
+    await shows("Mediarr has restarted since this was switched on.");
+    await fireEvent.click(
+      screen.getByRole("checkbox", { name: "Download automatically" }),
+    );
+    await fireEvent.click(screen.getByRole("checkbox", { name: "720p" }));
+    await fireEvent.submit(
+      button("Save automatic downloads").closest("form") as HTMLFormElement,
+    );
+    await shows("Saved.");
+    const [, init] =
+      request.mock.calls.find(
+        ([path, sent]) =>
+          String(path) === "/api/v1/auto" && sent?.method === "POST",
+      ) ?? [];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      enabled: true,
+      resolutions: [1080],
+      film_gib: 15,
+      episode_gib: 4,
+      min_seeds: 3,
+    });
   });
 
   it("says to connect Prowlarr when releases cannot be asked for", async () => {

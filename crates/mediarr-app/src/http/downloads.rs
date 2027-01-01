@@ -129,7 +129,17 @@ fn failed(problem: Error) -> Response {
     let bad = StatusCode::BAD_GATEWAY;
     let conflict = StatusCode::CONFLICT;
     let (status, code, message) = match problem {
-        Error::Gone => (
+        Error::Claimed => (
+            conflict,
+            ErrorCode::DownloadClaimed,
+            "Another release of this is already in qBittorrent. Remove it there first.",
+        ),
+        Error::Elsewhere => (
+            conflict,
+            ErrorCode::DownloadClaimed,
+            "Another release of this was sent to a qBittorrent at a different address, so Mediarr cannot check it. Add this one in qBittorrent directly.",
+        ),
+        Error::Gone | Error::Withdrawn => (
             conflict,
             ErrorCode::DownloadGone,
             "That result is no longer offered. Search again.",
@@ -382,7 +392,7 @@ pub(super) async fn forget(
         (status = 401, description = "Error: unauthorized", body = ErrorEnvelope),
         (status = 403, description = "Error: request_refused", body = ErrorEnvelope),
         (status = 408, description = "Error: request_timeout", body = ErrorEnvelope),
-        (status = 409, description = "Error: download_gone, downloader_not_set, prowlarr_not_set, search_busy", body = ErrorEnvelope),
+        (status = 409, description = "Error: download_claimed, download_gone, downloader_not_set, prowlarr_not_set, search_busy", body = ErrorEnvelope),
         (status = 502, description = "Error: download_refused, download_unknown, download_unsupported, download_failed, downloader_unreachable, downloader_refused, downloader_failed", body = ErrorEnvelope),
         (status = 503, description = "Error: downloader_not_stored", body = ErrorEnvelope),
     ),

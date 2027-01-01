@@ -1179,7 +1179,7 @@ fn an_installation_from_before_the_library_is_backed_up_and_keeps_its_account() 
     before.create_first_account("sam", "made-up-hash").unwrap();
     drop(before);
     let after = open_with(directory.path(), MIGRATIONS).unwrap();
-    assert_eq!(after.schema_version, 3);
+    assert_eq!(after.schema_version, 4);
     assert!(after.has_account().unwrap());
     assert!(after.library_titles().unwrap().is_empty());
     let backup = after.upgrade_backup.clone().unwrap();

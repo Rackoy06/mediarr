@@ -8,12 +8,14 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use crate::{
     library::{Library, Target},
@@ -38,6 +40,13 @@ const BETWEEN: Duration = Duration::from_millis(500);
 pub enum Error {
     /// The release is no longer offered: search again.
     Gone,
+    /// Another release of the same film or episode is in qBittorrent.
+    Claimed,
+    /// Another release was sent to a qBittorrent at a different address, which cannot be
+    /// asked what became of it.
+    Elsewhere,
+    /// An automatic send that was switched off before it left.
+    Withdrawn,
     NotStored,
     /// qBittorrent answered that it would not take it.
     Rejected,
@@ -79,6 +88,9 @@ impl Record {
         (&self.client, &self.hash) == (&other.client, &other.hash)
     }
 }
+
+/// Asked just before an automatic send leaves: whether it may still go.
+pub type Still = Pin<Box<dyn Future<Output = bool> + Send>>;
 
 pub struct Downloads {
     directory: PathBuf,
@@ -167,7 +179,7 @@ impl Downloads {
         let downloads = Arc::clone(self);
         tokio::spawn(async move {
             let _turn = turn;
-            downloads.send(link, sort, target, client).await
+            downloads.send(link, sort, target, client, None).await
         })
         .await
         .map_err(|_| Error::Unknown)?
@@ -190,12 +202,124 @@ impl Downloads {
             .ok_or(Error::NotStored)
     }
 
+    /// Takes back the link to a torrent that was not sent after all.
+    async fn unnote(&self, target: Option<Target>, hash: &Hash) -> Result<(), Error> {
+        let (Some(library), Some(target)) = (&self.library, target) else {
+            return Ok(());
+        };
+        let hash = hex(hash);
+        library
+            .with(move |store| store.clear_grab(target.key(), &hash))
+            .await
+            .ok_or(Error::NotStored)
+    }
+
+    /// Refuses a second release of a film, season or episode while another is in
+    /// qBittorrent or may yet reach it. One seen there and since removed gives way.
+    /// Only sound under the hold, which every send takes.
+    async fn claimed(
+        &self,
+        target: Option<Target>,
+        hash: &Hash,
+        client: &Settings,
+        session: &Zeroizing<String>,
+    ) -> Result<(), Error> {
+        let (Some(library), Some(target)) = (&self.library, target) else {
+            return Ok(());
+        };
+        let units = library
+            .with(|store| store.library_units())
+            .await
+            .ok_or(Error::NotStored)?;
+        let (key, ours) = (target.key(), hex(hash));
+        let overlapping: Vec<(String, Option<String>)> = units
+            .into_iter()
+            .filter(|unit| {
+                unit.kind == key.kind
+                    && unit.tmdb_id == key.tmdb_id
+                    && unit.season == key.season
+                    && (unit.episode == key.episode || unit.episode == -1 || key.episode == -1)
+            })
+            .filter_map(|unit| Some((unit.hash?, unit.client)))
+            .filter(|(other, _)| *other != ours)
+            .collect();
+        if overlapping.is_empty() {
+            return Ok(());
+        }
+        // What was sent elsewhere is not inferred to be gone from what is not here.
+        if overlapping
+            .iter()
+            .any(|(_, at)| at.as_deref() != Some(client.url.as_str()))
+        {
+            return Err(Error::Elsewhere);
+        }
+        let others: Vec<String> = overlapping.into_iter().map(|(hash, _)| hash).collect();
+        let url = client.url.clone();
+        let asked: Vec<&str> = others.iter().map(String::as_str).collect();
+        let listed: Vec<String> = self
+            .client
+            .progress(client, session, &asked)
+            .await
+            .map_err(Error::Client)?
+            .into_iter()
+            .map(|(hash, _)| hash)
+            .collect();
+        let unseen = self
+            .notes(move |records| {
+                let mut seen = false;
+                for record in records.iter_mut() {
+                    if !record.added && record.client == url && listed.contains(&record.hash) {
+                        record.added = true;
+                        seen = true;
+                    }
+                }
+                let unseen = records
+                    .iter()
+                    .any(|record| !record.added && others.contains(&record.hash));
+                Ok((seen, (unseen, !listed.is_empty())))
+            })
+            .await?;
+        match unseen {
+            (_, true) => Err(Error::Claimed),
+            (true, false) => Err(Error::Unknown),
+            (false, false) => Ok(()),
+        }
+    }
+
+    /// A send nobody pressed for. It takes the same hold as one by hand. `admit` is asked
+    /// once that is held, and what it gives back once more just before the torrent
+    /// leaves. `None` where nothing was tried.
+    pub async fn automatic<F>(
+        self: &Arc<Self>,
+        link: Link,
+        sort: Sort,
+        target: Target,
+        admit: impl FnOnce() -> F,
+    ) -> Option<Result<Outcome, Error>>
+    where
+        F: Future<Output = Option<Still>>,
+    {
+        let turn = self.client.hold().ok()?;
+        let client = self.client.current()?;
+        let still = admit().await?;
+        let downloads = Arc::clone(self);
+        let sent = tokio::spawn(async move {
+            let _turn = turn;
+            downloads
+                .send(link, Some(sort), Some(target), client, Some(still))
+                .await
+        })
+        .await;
+        Some(sent.unwrap_or(Err(Error::Unknown)))
+    }
+
     async fn send(
         &self,
         link: Link,
         sort: Option<Sort>,
         target: Option<Target>,
         client: Arc<Settings>,
+        still: Option<Still>,
     ) -> Result<Outcome, Error> {
         let category = client.categories.of(sort);
         let prepared = self.prowlarr.fetch(&link).await?;
@@ -206,6 +330,8 @@ impl Downloads {
             hash: hex(&prepared.hash),
             added,
         };
+        self.claimed(target, &prepared.hash, &client, &session)
+            .await?;
         if there().await.map_err(Error::Client)? {
             self.write(record(true)).await?;
             self.note(target, Some((&prepared.hash, &client.url)))
@@ -228,6 +354,14 @@ impl Downloads {
             self.drop_note(record(false)).await?;
             return Err(problem);
         }
+        // Signing in and looking can take long enough for it to be switched off.
+        if let Some(still) = still
+            && !still.await
+        {
+            self.drop_note(record(false)).await?;
+            self.unnote(target, &prepared.hash).await?;
+            return Err(Error::Withdrawn);
+        }
         let sent = match self
             .client
             .add(&client, &session, &prepared.payload, category)
@@ -237,7 +371,7 @@ impl Downloads {
             Err(problem) => {
                 // Nothing left Mediarr, so nothing is outstanding.
                 self.drop_note(record(false)).await?;
-                self.note(target, None).await?;
+                self.unnote(target, &prepared.hash).await?;
                 return Err(Error::Client(problem));
             }
         };
@@ -260,7 +394,7 @@ impl Downloads {
             }
             (false, Added::No) => {
                 self.drop_note(record(false)).await?;
-                self.note(target, None).await?;
+                self.unnote(target, &prepared.hash).await?;
                 Err(Error::Rejected)
             }
             (false, _) => Err(Error::Unknown),
@@ -341,4 +475,4 @@ impl From<prowlarr::Fetch> for Error {
 
 #[cfg(test)]
 #[path = "downloads_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -85,6 +85,8 @@ pub struct Details {
     /// The directors of a film, or the creators of a show.
     pub makers: Vec<String>,
     pub backdrop: Option<String>,
+    /// A film's release date, where a whole one is given.
+    pub released: Option<String>,
     pub cast: Vec<Person>,
     /// What TMDB recommends to whoever liked this.
     pub similar: Vec<Title>,
@@ -165,6 +167,14 @@ impl Tmdb {
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "{FILE} was not read; enter the token again"),
         }
+        tmdb
+    }
+
+    /// Asking a stand-in on loopback instead.
+    #[cfg(test)]
+    pub(crate) fn under_test(directory: &Path, url: String) -> Self {
+        let mut tmdb = Self::new(directory);
+        tmdb.test_api = Some(url);
         tmdb
     }
 
@@ -565,6 +575,7 @@ impl Full {
                 .collect(),
         };
         let votes = self.vote_count.unwrap_or(0);
+        let released = listed.release_date.clone().filter(|date| is_date(date));
         Some(Details {
             title: listed.title(Some(kind))?,
             tagline: clean(self.tagline, MAX_NAME),
@@ -578,6 +589,7 @@ impl Full {
             genres: names(genres, MAX_GENRES),
             makers: names(makers, MAX_MAKERS),
             backdrop: image(self.backdrop_path),
+            released,
             cast: credits
                 .cast
                 .into_iter()

@@ -14,7 +14,7 @@ use super::*;
 
 const DOCUMENT: &str = include_str!("../../openapi.json");
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const SOURCES: [&str; 7] = [
+const SOURCES: [&str; 8] = [
     include_str!("../http.rs"),
     include_str!("sign_in.rs"),
     include_str!("search.rs"),
@@ -22,6 +22,7 @@ const SOURCES: [&str; 7] = [
     include_str!("titles.rs"),
     include_str!("downloads.rs"),
     include_str!("library.rs"),
+    include_str!("auto.rs"),
 ];
 const CHECK_PATH: &str = "/api/v1/diagnostics/database-check";
 
@@ -180,6 +181,9 @@ impl Modify for Session {
         crate::http::library::watch,
         crate::http::library::remove,
         crate::http::library::have,
+        crate::http::auto::settings,
+        crate::http::auto::choose,
+        crate::http::auto::switch,
         crate::http::sign_in::sign_out_everywhere,
         crate::http::downloads::grab,
         crate::http::titles::connection,

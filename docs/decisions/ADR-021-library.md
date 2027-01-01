@@ -20,5 +20,5 @@ word) and "downloaded" (qBittorrent's) are stored apart, and neither means files
 
 ## Later
 
-- Automatic downloading to a quality profile, off by default: its own review first.
+- Automatic downloading: [ADR-022](ADR-022-automatic-download.md).
 - Matching files already on disk from a read-only mount: its own file-safety review first.

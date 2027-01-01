@@ -134,7 +134,7 @@ const fn words(state: Standing) -> (&'static str, Option<u8>) {
     }
 }
 
-fn not_stored() -> Response {
+pub(super) fn not_stored() -> Response {
     error(
         StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::LibraryNotStored,
@@ -157,7 +157,7 @@ pub(super) fn not_added(problem: AddError) -> Response {
 }
 
 /// `movie` or `show`, and TMDB's number.
-fn named(kind: &str, id: &str) -> Result<(Kind, u32), ApiError> {
+pub(super) fn named(kind: &str, id: &str) -> Result<(Kind, u32), ApiError> {
     let kind = match kind {
         "movie" => Kind::Movie,
         "show" => Kind::Show,

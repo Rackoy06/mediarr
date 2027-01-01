@@ -115,6 +115,166 @@
         }
       }
     },
+    "/api/v1/auto": {
+      "get": {
+        "tags": [
+          "crate::http::auto"
+        ],
+        "description": "How automatic downloading is set up, and what it has sent.",
+        "operationId": "settings",
+        "responses": {
+          "200": {
+            "description": "The settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: library_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "crate::http::auto"
+        ],
+        "description": "Saves the rules and the switch over every title. While it is on, Mediarr adds torrents to qBittorrent without asking, for the titles switched on.",
+        "operationId": "choose",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Error: request_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: library_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/backdrops/{file}": {
       "get": {
         "tags": [
@@ -996,7 +1156,7 @@
             }
           },
           "409": {
-            "description": "Error: download_gone, downloader_not_set, prowlarr_not_set, search_busy",
+            "description": "Error: download_claimed, download_gone, downloader_not_set, prowlarr_not_set, search_busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -1599,6 +1759,170 @@
           },
           "503": {
             "description": "Error: library_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/library/{kind}/{id}/auto": {
+      "post": {
+        "tags": [
+          "crate::http::auto"
+        ],
+        "description": "Switches automatic downloading on or off for a title. Switching on adds it to the library. For a show only episodes that air from that day are taken; a film, only after its release day.",
+        "operationId": "switch",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`movie` or `show`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "TMDB's number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "description": "Mediarr's own origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Mediarr-Request",
+            "in": "header",
+            "description": "1",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoWish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error: invalid_request, metadata_token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error: unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error: request_refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Error: request_timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error: library_full, metadata_not_set, search_busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Error: search_waiting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error: metadata_unreachable, metadata_refused, metadata_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error: library_not_stored, metadata_not_stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Error: search_timed_out",
             "content": {
               "application/json": {
                 "schema": {
@@ -3418,6 +3742,216 @@
         },
         "additionalProperties": false
       },
+      "AutoChoice": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "resolutions",
+          "film_gib",
+          "episode_gib",
+          "min_seeds"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "episode_gib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "film_gib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "min_seeds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutoSent": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "season",
+          "episode"
+        ],
+        "properties": {
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "AutoSwitched": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "since",
+          "released"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `show`."
+          },
+          "released": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A film's release date; without one it is never taken."
+          },
+          "since": {
+            "type": "string",
+            "description": "Episodes that aired on or after this day are taken."
+          }
+        }
+      },
+      "AutoView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "paused",
+          "resolutions",
+          "film_gib",
+          "episode_gib",
+          "min_seeds",
+          "daily_cap",
+          "sent_today",
+          "client",
+          "films_category",
+          "shows_category",
+          "anime_category",
+          "titles",
+          "sent"
+        ],
+        "properties": {
+          "anime_category": {
+            "type": "string"
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The qBittorrent they go to, and its categories."
+          },
+          "daily_cap": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most in any 24 hours, and how many of the last 24 hours' are used.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The switch over every title. A restart turns it off."
+          },
+          "episode_gib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "film_gib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "films_category": {
+            "type": "string"
+          },
+          "min_seeds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "paused": {
+            "type": "string",
+            "description": "Why it is off although it was left on, or empty."
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Picture heights that will do."
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutoSent"
+            },
+            "description": "What has been, or may have been, sent for without being asked."
+          },
+          "sent_today": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "shows_category": {
+            "type": "string"
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutoSwitched"
+            }
+          }
+        }
+      },
+      "AutoWish": {
+        "type": "object",
+        "required": [
+          "auto"
+        ],
+        "properties": {
+          "auto": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "Check": {
         "type": "object",
         "description": "Categories only: nothing SQLite said, and no path.",
@@ -3791,6 +4325,7 @@
           "metadata_failed",
           "metadata_not_stored",
           "download_gone",
+          "download_claimed",
           "download_refused",
           "download_unknown",
           "download_unsupported",

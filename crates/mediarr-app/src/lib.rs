@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod auto;
 pub mod blocklist;
 pub mod bootstrap;
 pub mod config;
@@ -15,6 +16,7 @@ pub mod modules;
 pub mod outbound;
 pub mod prowlarr;
 pub mod qbittorrent;
+mod release_name;
 mod secretfile;
 pub mod server;
 pub mod settings;
