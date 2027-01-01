@@ -33,3 +33,5 @@ from one it did must be added in qBittorrent by hand.
 
 The image workflow sends a made-up torrent and magnet to a real qBittorrent on a network with no
 way out, with a stand-in for Prowlarr, before the image is pushed anywhere.
+
+Owner decision, 1 January 2027: no confirmation step; pressing Download sends the release, and it can be removed in qBittorrent.

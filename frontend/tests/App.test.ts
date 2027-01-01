@@ -1065,7 +1065,6 @@ describe("titles", () => {
     await fireEvent.click(button("Find releases of episode 2"));
     await shows("Show S01E02 1080p");
     await fireEvent.click(button("Download Show S01E02 1080p"));
-    await fireEvent.click(button("Confirm: send to qBittorrent"));
     await shows("Added to qBittorrent.");
     expect(
       request.mock.calls.find(
@@ -1232,7 +1231,7 @@ describe("downloading", () => {
     expect(first()).toBe("Big 1080p WEB-DL");
   });
 
-  it("sends a release only once confirmed", async () => {
+  it("sends a release at one press", async () => {
     replies["GET /api/v1/prowlarr"] = [json(200, { url: "http://p:9696" })];
     replies["POST /api/v1/search"] = [json(200, { releases: [found] })];
     replies["POST /api/v1/downloads"] = [json(200, { outcome: "added" })];
@@ -1244,11 +1243,8 @@ describe("downloading", () => {
     const start = await screen.findByRole("button", {
       name: "Download A release",
     });
-    await fireEvent.click(start);
-    await fireEvent.click(button("Cancel"));
     expect(calls()).not.toContain("POST /api/v1/downloads");
-    await fireEvent.click(button("Download A release"));
-    await fireEvent.click(button("Confirm: send to qBittorrent"));
+    await fireEvent.click(start);
     await shows("Added to qBittorrent.");
     const sent = request.mock.calls.find(
       ([path]) => String(path) === "/api/v1/downloads",

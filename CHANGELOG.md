@@ -13,7 +13,7 @@ Notable changes are recorded here. No version has been released, and the version
 - A separate qBittorrent category for films, TV and anime. An earlier single category carries over to all three.
 - A button to search for a whole season.
 - A new layout with a sidebar, and this week's trending titles before a search.
-- A Download button that sends a torrent to your qBittorrent once you confirm ([ADR-020](docs/decisions/ADR-020-qbittorrent-handoff.md)). Usenet releases are not offered.
+- A Download button that sends a torrent to your qBittorrent ([ADR-020](docs/decisions/ADR-020-qbittorrent-handoff.md)). Usenet releases are not offered.
 - The home network sign-in closes its folder and database to other users itself instead of refusing to start.
 - Saving the Prowlarr connection works where a NAS widens the permissions of new files.
 - Search through your own Prowlarr: connect it once with its address and API key ([ADR-018](docs/decisions/ADR-018-prowlarr-search.md)). Nothing is downloaded.

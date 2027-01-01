@@ -11,14 +11,11 @@
 
   let { releases, kind, onsignedout }: Props = $props();
 
-  /** The release waiting to be confirmed. */
-  let asking = $state<string | null>(null);
   /** What became of each one sent, or being sent. */
   let said = $state<Record<string, string>>({});
 
   async function send(id: string | null) {
     if (id === null) return;
-    asking = null;
     said[id] = "Sending to qBittorrent…";
     const reply = await download(id, kind);
     if (reply.kind === "ok") {
@@ -141,25 +138,12 @@
           {#if release.id !== null}
             {#if said[release.id]}
               <span role="status">{said[release.id]}</span>
-            {:else if asking === release.id}
-              <div class="actions">
-                <button type="button" onclick={() => void send(release.id)}>
-                  Confirm: send to qBittorrent
-                </button>
-                <button
-                  type="button"
-                  class="secondary"
-                  onclick={() => (asking = null)}
-                >
-                  Cancel
-                </button>
-              </div>
             {:else}
               <button
                 type="button"
                 class="secondary"
                 aria-label={`Download ${release.title}`}
-                onclick={() => (asking = release.id)}
+                onclick={() => void send(release.id)}
               >
                 Download
               </button>
@@ -244,12 +228,6 @@
 
   .poor {
     color: var(--danger);
-  }
-
-  .actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
   }
 
   .hidden {
