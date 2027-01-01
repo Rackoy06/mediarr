@@ -3,7 +3,7 @@
 
 const TIMEOUT_MS = 20_000;
 /** Sent with every change, so that another site cannot ask for one with a plain form. */
-const CHANGE = { "X-Mediarr-Request": "1" };
+export const CHANGE = { "X-Mediarr-Request": "1" };
 
 export type Session =
   | { kind: "disabled" }
@@ -35,9 +35,10 @@ export type Catalog =
   { kind: "list"; modules: Module[] } | { kind: "ended" } | { kind: "failed" };
 
 /** `null` when no answer arrived in time. */
-async function call(
+export async function call(
   path: string,
   init: RequestInit = {},
+  patience: number = TIMEOUT_MS,
 ): Promise<Response | null> {
   try {
     return await fetch(path, {
@@ -46,8 +47,8 @@ async function call(
       credentials: "same-origin",
       redirect: "error",
       signal: init.signal
-        ? AbortSignal.any([init.signal, AbortSignal.timeout(TIMEOUT_MS)])
-        : AbortSignal.timeout(TIMEOUT_MS),
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(patience)])
+        : AbortSignal.timeout(patience),
     });
   } catch {
     return null;

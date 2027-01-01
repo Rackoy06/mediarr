@@ -6,6 +6,7 @@
     type Module,
     type SetupModule,
   } from "../api/session";
+  import Prowlarr from "./Prowlarr.svelte";
   import Search from "./Search.svelte";
   import Setup from "./Setup.svelte";
   import System from "./System.svelte";
@@ -74,7 +75,6 @@
 </script>
 
 <h2 bind:this={heading} tabindex="-1">Signed in as {username}</h2>
-<p>Nothing can be changed here yet.</p>
 
 <div role="alert">
   {#if problem}
@@ -85,6 +85,8 @@
 {#if searchable}
   <Search {leaving} {onsignedout} />
 {/if}
+
+<Prowlarr {leaving} {onsignedout} />
 
 <Setup {leaving} {onsignedout} onloaded={found} />
 

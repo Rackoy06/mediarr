@@ -14,10 +14,11 @@ use super::*;
 
 const DOCUMENT: &str = include_str!("../../openapi.json");
 const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const SOURCES: [&str; 3] = [
+const SOURCES: [&str; 4] = [
     include_str!("../http.rs"),
     include_str!("sign_in.rs"),
     include_str!("search.rs"),
+    include_str!("prowlarr.rs"),
 ];
 const CHECK_PATH: &str = "/api/v1/diagnostics/database-check";
 
@@ -167,6 +168,10 @@ impl Modify for Session {
         start_check,
         cancel_check,
         crate::http::search::search,
+        crate::http::prowlarr::connection,
+        crate::http::prowlarr::connect,
+        crate::http::prowlarr::forget,
+        crate::http::prowlarr::search,
     ),
     modifiers(&Session),
 )]

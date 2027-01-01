@@ -108,6 +108,41 @@ jobs:
           if said 'created a database'; then exit 1; fi
           if said 'no account yet'; then exit 1; fi
           test "$(send /api/v1/session "{$account}")" = 200
+          # Search, against a stand-in for Prowlarr on the stack's network.
+          cat > "$RUNNER_TEMP/prowlarr.py" <<'PY'
+          import json
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  good = self.headers.get("X-Api-Key") == "ci-key"
+                  if self.path.startswith("/api/v1/system/status"):
+                      reply = {"appName": "Prowlarr", "version": "ci"}
+                  else:
+                      reply = [{"title": "Found in CI", "indexer": "ci", "size": 1}]
+                  body = json.dumps(reply).encode()
+                  self.send_response(200 if good else 401)
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+          HTTPServer(("", 9696), Handler).serve_forever()
+          PY
+          docker run -d --name prowlarr --network stack_arr -v "$RUNNER_TEMP/prowlarr.py:/p.py:ro" python:3-alpine python /p.py
+          sleep 5
+          jar="$RUNNER_TEMP/cookies"
+          signed() {
+            curl -s -b "$jar" -c "$jar" -H "Origin: $url" -H 'X-Mediarr-Request: 1' \
+              -H 'Content-Type: application/json' -d "$2" "$url$1"
+          }
+          signed /api/v1/session "{$account}" >/dev/null
+          grep -q '"version":"ci"' <<<"$(signed /api/v1/prowlarr '{"url":"http://prowlarr:9696","api_key":"ci-key"}')"
+          grep -q 'Found in CI' <<<"$(signed /api/v1/search '{"query":"anything"}')"
+          test "$(sudo stat -c %a:%u "$config/prowlarr.json")" = 600:568
+          compose restart
+          healthy
+          signed /api/v1/session "{$account}" >/dev/null
+          grep -q 'Found in CI' <<<"$(signed /api/v1/search '{"query":"anything"}')"
+          if said 'ci-key'; then exit 1; fi
+          docker rm -f prowlarr
           compose down
           sudo rm "$config/mediarr.db"
           compose up -d

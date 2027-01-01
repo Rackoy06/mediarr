@@ -393,6 +393,11 @@ impl SignIn {
         })
     }
 
+    /// The configuration directory.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     /// The one origin of the development sign-in.
     pub fn origin(&self) -> Option<&str> {
         match &self.address {

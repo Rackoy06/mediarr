@@ -15,6 +15,11 @@ pub enum Network {
     Public,
     /// Loopback, RFC 1918 or IPv6 unique-local.
     Local,
+    /// Another machine or container near by: RFC 1918, shared address space (which
+    /// Tailscale uses) or IPv6 unique-local. Never this one.
+    Private,
+    /// [`Network::Private`] or [`Network::Public`].
+    Reachable,
 }
 
 const fn v4(a: u8, b: u8, c: u8, d: u8, prefix: u32) -> (u32, u32) {
@@ -50,6 +55,16 @@ const LOCAL_V4: [(u32, u32); 4] = [
     v4(192, 168, 0, 0, 16),
 ];
 
+const PRIVATE_V4: [(u32, u32); 4] = [
+    v4(10, 0, 0, 0, 8),
+    v4(100, 64, 0, 0, 10),
+    v4(172, 16, 0, 0, 12),
+    v4(192, 168, 0, 0, 16),
+];
+
+/// A metadata service inside shared address space.
+const METADATA_V4: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
+
 /// A cloud platform address that looks public.
 const PLATFORM_V4: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
@@ -83,10 +98,15 @@ fn in_v6(address: Ipv6Addr, (a, b, c, prefix): (u16, u16, u16, u32)) -> bool {
 
 /// An IPv4-mapped address is judged as the IPv4 address it stands for.
 pub fn allowed(address: IpAddr, network: Network) -> bool {
+    if network == Network::Reachable {
+        return allowed(address, Network::Private) || allowed(address, Network::Public);
+    }
     match address.to_canonical() {
         IpAddr::V4(address) => match network {
             Network::Public => !in_v4(address, &NOT_PUBLIC_V4) && address != PLATFORM_V4,
             Network::Local => in_v4(address, &LOCAL_V4),
+            Network::Private => in_v4(address, &PRIVATE_V4) && address != METADATA_V4,
+            Network::Reachable => false,
         },
         IpAddr::V6(address) => match network {
             Network::Public => {
@@ -97,6 +117,10 @@ pub fn allowed(address: IpAddr, network: Network) -> bool {
                 address == Ipv6Addr::LOCALHOST
                     || (in_v6(address, (0xfc00, 0, 0, 7)) && !METADATA_V6.contains(&address))
             }
+            Network::Private => {
+                in_v6(address, (0xfc00, 0, 0, 7)) && !METADATA_V6.contains(&address)
+            }
+            Network::Reachable => false,
         },
     }
 }

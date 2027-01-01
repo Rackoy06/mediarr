@@ -71,6 +71,7 @@ beforeEach(() => {
   at("http://mediarr.localhost:8967/");
   replies = {
     "GET /api/v1/setup": [overview("defaults")],
+    "GET /api/v1/prowlarr": [json(200, { url: null })],
     "GET /api/v1/system": [details(5)],
     "GET /api/v1/diagnostics/database-check": [checked("not_run")],
   };
@@ -888,5 +889,68 @@ describe("on a home network", () => {
     await fill();
     await shows("There is already an account. Sign in with it.");
     expect(field("Password").value).toBe("");
+  });
+});
+
+describe("Prowlarr", () => {
+  const KEY = "0123456789abcdef";
+  const URL_ = "http://prowlarr:9696";
+
+  beforeEach(() => (replies["GET /api/v1/session"] = [account]));
+
+  const type = (label: string, value: string) =>
+    fireEvent.input(screen.getByLabelText(label), { target: { value } });
+  const send = (label: string) =>
+    fireEvent.submit(
+      screen.getByLabelText(label).closest("form") as HTMLFormElement,
+    );
+  const sent = (key: string) =>
+    request.mock.calls.find(
+      ([path, init]) => `${init?.method ?? "GET"} ${String(path)}` === key,
+    )?.[1]?.body;
+
+  it("connects, keeping no copy of the key", async () => {
+    replies["POST /api/v1/prowlarr"] = [
+      json(502, { error: { code: "prowlarr_refused", message: "Wrong key." } }),
+      json(200, { url: URL_, version: "2" }),
+    ];
+    render(App);
+    await waitFor(() => screen.getByLabelText("API key"));
+    await type("API key", KEY);
+    await send("API key");
+    await waitFor(() => screen.getByText("Wrong key."));
+    await send("API key");
+    await waitFor(() => screen.getByLabelText("Film or show"));
+    expect(JSON.parse(sent("POST /api/v1/prowlarr") as string)).toEqual({
+      url: URL_,
+      api_key: KEY,
+    });
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it("searches and shows what was found as text", async () => {
+    replies["GET /api/v1/prowlarr"] = [json(200, { url: URL_ })];
+    replies["POST /api/v1/search"] = [
+      json(200, {
+        releases: [
+          {
+            title: "<img src=x>",
+            indexer: "Mine",
+            size: "2147483648",
+            seeders: 7,
+            age_days: 3,
+          },
+        ],
+      }),
+    ];
+    render(App);
+    await waitFor(() => screen.getByLabelText("Film or show"));
+    await type("Film or show", "bunny");
+    await send("Film or show");
+    await waitFor(() => screen.getByText("1 result."));
+    screen.getByText("<img src=x>");
+    screen.getByText("Mine · 2.0 GiB · 7 seeders · 3 days old");
+    expect(document.querySelector("img")).toBeNull();
   });
 });

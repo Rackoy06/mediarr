@@ -35,6 +35,10 @@ install that has the sign-in line but never had an account made. After that, sig
 your name and password. If a new installation already asks you to sign in, someone else got
 there first: run `docker compose run --rm mediarr admin reset-password` with Mediarr stopped.
 
+**Search.** Once signed in, enter your Prowlarr address and its API key (Prowlarr, Settings,
+General). With both in the same `arr` network the address is `http://prowlarr:9696`; otherwise
+use `http://your-nas-ip:9696`. Searching downloads nothing.
+
 **Home network only.** The page is not encrypted, so someone on the same network could read
 your password: use one you use nowhere else, and do not forward the port on your router
 ([ADR-017](decisions/ADR-017-sign-in-on-a-home-network.md)). Sign-in lasts 7 days unused and

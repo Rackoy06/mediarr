@@ -522,7 +522,7 @@ fn read_start<const N: usize>(path: &Path) -> Result<[u8; N], StorageError> {
 
 /// A new file that, on Unix, only its owner can read. It may come to hold password
 /// hashes. On Windows it inherits the directory's access list.
-fn new_private_file(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn new_private_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::File::options();
     options.write(true).create_new(true);
     #[cfg(unix)]

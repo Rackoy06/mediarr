@@ -11,6 +11,7 @@ pub mod hosts;
 pub mod http;
 pub mod modules;
 pub mod outbound;
+pub mod prowlarr;
 pub mod server;
 pub mod settings;
 pub mod signin;
